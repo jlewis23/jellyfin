@@ -198,14 +198,14 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             }
         }
 
-        // BCD hours, minutes, seconds; frame byte 0xC0 means 30 fps and no frames.
+        // BCD hours, minutes, seconds; frame byte 0x40 means 25 fps and no frames.
         private static void WriteTime(byte[] image, int offset, int seconds)
         {
             static byte Bcd(int value) => (byte)(((value / 10) << 4) | (value % 10));
             image[offset] = Bcd(seconds / 3600);
             image[offset + 1] = Bcd((seconds / 60) % 60);
             image[offset + 2] = Bcd(seconds % 60);
-            image[offset + 3] = 0xC0;
+            image[offset + 3] = 0x40;
         }
 
         private static void Put16(byte[] data, int offset, int value)

@@ -101,6 +101,14 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Null(DvdImageReader.ReadTitle(image, 3));
         }
 
+        [Theory]
+        [InlineData(new byte[] { 0x01, 0x58, 0x32, 0xD1 }, 7119.4790)] // 213371 frames, at 1001/30000 seconds each
+        [InlineData(new byte[] { 0x00, 0x00, 0x01, 0xC0 }, 1.001)]
+        [InlineData(new byte[] { 0x01, 0x58, 0x32, 0x52 }, 7112.48)] // 25 fps
+        [InlineData(new byte[] { 0x00, 0x01, 0x00, 0x00 }, 60)] // No frame rate
+        public void Time_ReturnsPlayingTime(byte[] data, double expected)
+            => Assert.Equal(expected, DvdIfo.Time(data, 0).TotalSeconds, 4);
+
         [Fact]
         public void ReadMainTitle_AngleBlock_PlaysFirstAngle()
         {

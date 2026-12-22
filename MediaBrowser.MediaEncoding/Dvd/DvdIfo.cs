@@ -132,15 +132,16 @@ internal static class DvdIfo
     {
         var frames = U8(data, offset + 3);
         var seconds = (Bcd(U8(data, offset)) * 3600) + (Bcd(U8(data, offset + 1)) * 60) + Bcd(U8(data, offset + 2));
-        double rate = (frames >> 6) switch
-        {
-            1 => 25,
-            3 => 30000.0 / 1001,
-            _ => 0
-        };
+        long count = Bcd((byte)(frames & 0x3F));
 
-        var time = TimeSpan.FromSeconds(seconds);
-        return rate > 0 ? time + TimeSpan.FromSeconds(Bcd((byte)(frames & 0x3F)) / rate) : time;
+        // NTSC times count 30 frames as a second, but the frames play at 29.97 per second. That adds up to 7 seconds in
+        // a two hour movie.
+        return (frames >> 6) switch
+        {
+            1 => TimeSpan.FromTicks(((seconds * 25L) + count) * TimeSpan.TicksPerSecond / 25),
+            3 => TimeSpan.FromTicks(((seconds * 30L) + count) * TimeSpan.TicksPerSecond * 1001 / 30000),
+            _ => TimeSpan.FromSeconds(seconds)
+        };
     }
 
     /// <summary>
