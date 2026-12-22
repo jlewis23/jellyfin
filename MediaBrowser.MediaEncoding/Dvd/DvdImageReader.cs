@@ -224,7 +224,7 @@ public static class DvdImageReader
             if (firstId.HasValue)
             {
                 // Code extensions 3 and 4 are director's comments.
-                tracks.Add(new DvdTrackInfo(firstId.Value + ((control >> 8) & 7), false, attributes.Language, attributes.CodeExtension is 3 or 4));
+                tracks.Add(new DvdTrackInfo(firstId.Value + ((control >> 8) & 7), false, attributes.Language, attributes.CodeExtension is 3 or 4, i));
             }
         }
 
@@ -241,7 +241,7 @@ public static class DvdImageReader
             // Code extensions 13 to 15 are director's comments.
             var attributes = titleSet.Subpictures[i];
             var id = 0x20 + (int)((control >> (titleSet.IsWide ? 16 : 24)) & 0x1F);
-            tracks.Add(new DvdTrackInfo(id, true, attributes.Language, attributes.CodeExtension is >= 13 and <= 15));
+            tracks.Add(new DvdTrackInfo(id, true, attributes.Language, attributes.CodeExtension is >= 13 and <= 15, i));
         }
 
         return tracks.DistinctBy(t => t.StreamId).ToList();

@@ -141,6 +141,24 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Same(menu, player.Activate(1, new DvdCommand(SetRegister(3, 7))));
         }
 
+        [Theory]
+        [InlineData(0x5100008200000000, 2, null)] // SetSTN audio 2
+        [InlineData(0x51000000C1000000, null, 1)] // SetSTN subpicture 1, shown
+        [InlineData(0x5100008081000000, 0, -1)] // SetSTN audio 0, subpicture 1, hidden
+        [InlineData(0x51000000BE000000, null, -1)] // SetSTN no subpicture
+        [InlineData(0x5100000000810000, null, null)] // SetSTN angle 1
+        public void Activate_LanguageButton_RemembersTracks(ulong command, int? audioTrack, int? subtitleTrack)
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still])], Chain([_video]));
+            player.Start();
+            player.Activate(1, new DvdCommand(command));
+
+            player.Activate(2, new DvdCommand(JumpTitle1));
+
+            Assert.Equal(DvdDomain.Title, player.Current.Domain);
+            Assert.Equal((audioTrack, subtitleTrack), (player.AudioTrack, player.SubtitleTrack));
+        }
+
         [Fact]
         public void Activate_ChapterButton_StartsTitleThere()
         {

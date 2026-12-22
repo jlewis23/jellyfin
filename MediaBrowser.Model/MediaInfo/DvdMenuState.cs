@@ -67,4 +67,15 @@ public class DvdMenuState
     /// Gets or sets where to start the title.
     /// </summary>
     public long StartPositionTicks { get; set; }
+
+    /// <summary>
+    /// Gets or sets the index of the audio stream chosen in the disc's menus, or <c>null</c> if none was.
+    /// </summary>
+    public int? AudioStreamIndex { get; set; }
+
+    /// <summary>
+    /// Gets or sets the index of the subtitle stream chosen in the disc's menus, -1 if they turned subtitles off, or
+    /// <c>null</c> if they did neither.
+    /// </summary>
+    public int? SubtitleStreamIndex { get; set; }
 }

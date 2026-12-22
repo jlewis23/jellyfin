@@ -359,8 +359,24 @@ public class DvdMenuManager : IDvdMenuManager
             TitleNumber = title.TitleNumber,
             RunTimeTicks = title.Duration.Ticks,
             StartPositionTicks = (stop.ResumePosition ?? title.GetCellStart(stop.ProgramChainNumber, stop.CellNumber)).Ticks,
-            MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture)
+            MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture),
+            AudioStreamIndex = GetStreamIndex(title, false, session.Player.AudioTrack),
+            SubtitleStreamIndex = session.Player.SubtitleTrack is -1 ? -1 : GetStreamIndex(title, true, session.Player.SubtitleTrack)
         };
+    }
+
+    // Titles play with their video first, followed by their tracks.
+    private static int? GetStreamIndex(DvdTitleInfo title, bool isSubtitle, int? number)
+    {
+        for (var i = 0; i < title.Tracks.Count; i++)
+        {
+            if (title.Tracks[i].IsSubtitle == isSubtitle && title.Tracks[i].Number == number)
+            {
+                return i + 1;
+            }
+        }
+
+        return null;
     }
 
     private async Task<MediaSourceInfo> GetTitleSource(DvdMenuSession session, DvdTitleInfo title, CancellationToken cancellationToken)

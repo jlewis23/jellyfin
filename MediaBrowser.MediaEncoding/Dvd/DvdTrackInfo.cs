@@ -7,4 +7,5 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// <param name="IsSubtitle">Whether this is a subtitle track.</param>
 /// <param name="Language">The two-letter ISO 639-1 language code, or <c>null</c> if the disc doesn't say.</param>
 /// <param name="IsCommentary">Whether the track is a commentary.</param>
-public sealed record DvdTrackInfo(int StreamId, bool IsSubtitle, string? Language, bool IsCommentary);
+/// <param name="Number">The number that the disc's commands know the track by, counted from 0 for each kind of track.</param>
+public sealed record DvdTrackInfo(int StreamId, bool IsSubtitle, string? Language, bool IsCommentary, int Number);

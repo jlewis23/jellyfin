@@ -12,6 +12,8 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 internal sealed class DvdRegisters
 {
     public const int MenuLanguage = 0;
+    public const int AudioTrack = 1;
+    public const int SubtitleTrack = 2;
     public const int TitleNumber = 4;
     public const int TitleSetTitle = 5;
     public const int TitleProgramChain = 6;
@@ -29,8 +31,8 @@ internal sealed class DvdRegisters
     public DvdRegisters()
     {
         _system[MenuLanguage] = English;
-        _system[1] = 15; // Audio track: none chosen
-        _system[2] = 62; // Subpicture track: none chosen
+        _system[AudioTrack] = 15; // Audio track: none chosen
+        _system[SubtitleTrack] = 62; // Subpicture track: none chosen
         _system[3] = 1; // Angle
         _system[TitleNumber] = 1;
         _system[TitleSetTitle] = 1;
@@ -53,6 +55,11 @@ internal sealed class DvdRegisters
         get => _system[HighlightedButton] >> 10;
         set => _system[HighlightedButton] = (ushort)(value << 10);
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the disc's commands chose a subtitle track, or none.
+    /// </summary>
+    public bool IsSubtitleTrackSet { get; private set; }
 
     public int GetSystem(int register) => _system[register];
 
@@ -247,6 +254,7 @@ internal sealed class DvdRegisters
                     if (command.Bits(flag, 1) == 1)
                     {
                         SetSystem(i, immediate == 1 ? command.Bits(flag - 1, 7) : _general[command.Bits(flag - 4, 4)]);
+                        IsSubtitleTrackSet |= i == SubtitleTrack;
                     }
                 }
 

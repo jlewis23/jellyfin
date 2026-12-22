@@ -159,10 +159,10 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.NotNull(title);
             Assert.Equal(
                 [
-                    new DvdTrackInfo(0x80, false, "en", false),
-                    new DvdTrackInfo(0x89, false, "fr", true),
-                    new DvdTrackInfo(0x20, true, "en", false),
-                    new DvdTrackInfo(0x23, true, "es", true)
+                    new DvdTrackInfo(0x80, false, "en", false, 0),
+                    new DvdTrackInfo(0x89, false, "fr", true, 1),
+                    new DvdTrackInfo(0x20, true, "en", false, 0),
+                    new DvdTrackInfo(0x23, true, "es", true, 1)
                 ],
                 title.Tracks);
         }

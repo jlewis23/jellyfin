@@ -26,9 +26,9 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                 ],
                 Tracks =
                 [
-                    new DvdTrackInfo(0x80, false, "en", false),
-                    new DvdTrackInfo(0x81, false, null, true),
-                    new DvdTrackInfo(0x20, true, "fr", false)
+                    new DvdTrackInfo(0x80, false, "en", false, 0),
+                    new DvdTrackInfo(0x81, false, null, true, 1),
+                    new DvdTrackInfo(0x20, true, "fr", false, 0)
                 ],
                 Palette = palette,
                 Height = 576

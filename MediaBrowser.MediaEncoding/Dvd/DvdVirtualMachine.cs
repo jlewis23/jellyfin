@@ -56,6 +56,27 @@ internal sealed class DvdVirtualMachine
     /// </summary>
     public int Button => _registers.Button;
 
+    /// <summary>
+    /// Gets the number of the audio track chosen in the disc's menus, or <c>null</c> if none was.
+    /// </summary>
+    public int? AudioTrack => _registers.GetSystem(DvdRegisters.AudioTrack) is < 8 and var track ? track : null;
+
+    /// <summary>
+    /// Gets the number of the subtitle track chosen in the disc's menus, -1 if they turned subtitles off, or
+    /// <c>null</c> if they did neither.
+    /// </summary>
+    public int? SubtitleTrack
+    {
+        get
+        {
+            // The number comes with a bit that says whether to show it.
+            var track = _registers.GetSystem(DvdRegisters.SubtitleTrack);
+            return !_registers.IsSubtitleTrackSet ? null
+                : (track & 0x40) != 0 && (track & 0x3F) < 32 ? track & 0x3F
+                : -1;
+        }
+    }
+
     private DvdTitleSet? TitleSet => _disc.TitleSets.GetValueOrDefault(_titleSetNumber);
 
     /// <summary>
