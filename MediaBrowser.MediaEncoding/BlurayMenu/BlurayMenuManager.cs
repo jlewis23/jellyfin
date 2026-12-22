@@ -190,7 +190,13 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     public bool EndTitle(string sessionId, Guid userId) => Send(sessionId, userId, "end");
 
     /// <inheritdoc />
-    public bool CallMenu(string sessionId, Guid userId) => Send(sessionId, userId, "menu");
+    public bool CallMenu(string sessionId, Guid userId, TimeSpan? position)
+        => Send(
+            sessionId,
+            userId,
+            position >= TimeSpan.Zero && GetSession(sessionId, userId) is { IsDecoy: false }
+                ? string.Create(CultureInfo.InvariantCulture, $"menu {(long)position.Value.TotalMilliseconds}")
+                : "menu");
 
     /// <inheritdoc />
     public void Close(string sessionId, Guid userId)
@@ -421,7 +427,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
             var playlist = _blurayExaminer.GetPlaylistInfo(session.Path, number);
             var movie = await session.Movie.ConfigureAwait(false);
             var isMovie = IsMovie(playlist, movie);
-            if (isMovie && !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase))
+            var isDecoy = isMovie && !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase);
+            if (isDecoy)
             {
                 // Its position means nothing in the movie.
                 position = TimeSpan.Zero;
@@ -455,7 +462,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 SubtitleStreamIndex = subtitles == SubtitlesOff ? -1 : GetStreamIndex(isMovie ? movie : playlist, streams, MediaStreamType.Subtitle, subtitles),
                 IsTitle = isTitle
             });
-            session.ShowPlaylist(version, source, update, isTitle);
+            session.ShowPlaylist(version, source, update, isTitle, isDecoy);
         }
         catch (Exception ex)
         {

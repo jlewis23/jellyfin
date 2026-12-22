@@ -76,7 +76,7 @@ internal sealed unsafe class MenuHost : IDisposable
     private bool _isOpening = true;
     private bool _isMenuCalled;
     private bool _isPaused;
-    private bool _isEndingPlaylist;
+    private bool _isLeavingPlaylist;
     private bool _isQuitting;
     private uint _title = FirstPlayTitle;
     private uint? _playlist;
@@ -219,6 +219,12 @@ internal sealed unsafe class MenuHost : IDisposable
                 break;
             case "menu":
                 Resume();
+                if (parts.Length == 2 && ulong.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var milliseconds))
+                {
+                    // Discs can resume the title from where the viewer left it.
+                    Leave(milliseconds * (ulong)(TicksPerSecond / 1000));
+                }
+
                 _ = LibBluray.MenuCall(_bd, -1);
                 break;
             case "end":
@@ -260,9 +266,14 @@ internal sealed unsafe class MenuHost : IDisposable
 
         var end = info->Duration;
         LibBluray.FreeTitleInfo(info);
-        // The app has played it already, so it needn't hear of this.
-        _isEndingPlaylist = true;
-        _ = LibBluray.SeekTime(_bd, end - Math.Min(end, (ulong)(TicksPerSecond / 2)));
+        Leave(end - Math.Min(end, (ulong)(TicksPerSecond / 2)));
+    }
+
+    // The app has played the title up to there already, so it needn't hear of this.
+    private void Leave(ulong time)
+    {
+        _isLeavingPlaylist = true;
+        _ = LibBluray.SeekTime(_bd, time);
     }
 
     // Reads no faster than the video plays, since menus go by its position.
@@ -289,7 +300,7 @@ internal sealed unsafe class MenuHost : IDisposable
                 break;
             case EventPlaylist:
                 _playlist = bdEvent.Value;
-                _isEndingPlaylist = false;
+                _isLeavingPlaylist = false;
                 _newPlaylistTime = _clock.Elapsed;
                 _clockStart = null;
                 break;
@@ -303,7 +314,7 @@ internal sealed unsafe class MenuHost : IDisposable
                 _hasSubtitles = bdEvent.Value != 0;
                 break;
             case EventSeek:
-                if (!_isEndingPlaylist)
+                if (!_isLeavingPlaylist)
                 {
                     _newPlaylistTime ??= _clock.Elapsed;
                 }

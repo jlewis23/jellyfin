@@ -100,6 +100,12 @@ internal sealed class BlurayMenuSession : IDisposable
     public MediaSourceInfo? Source { get; private set; }
 
     /// <summary>
+    /// Gets a value indicating whether the disc is playing a decoy of the movie, whose positions differ from the
+    /// movie's.
+    /// </summary>
+    public bool IsDecoy { get; private set; }
+
+    /// <summary>
     /// Sends the process a command.
     /// </summary>
     /// <param name="command">The command.</param>
@@ -137,7 +143,8 @@ internal sealed class BlurayMenuSession : IDisposable
     /// <param name="source">The media source, or <c>null</c> for the movie.</param>
     /// <param name="update">What to tell the app, as JSON.</param>
     /// <param name="isTitle">Whether the menu has to wait until the app has played it.</param>
-    public void ShowPlaylist(int version, MediaSourceInfo? source, byte[] update, bool isTitle)
+    /// <param name="isDecoy">Whether it is a decoy, which the app shows the movie for.</param>
+    public void ShowPlaylist(int version, MediaSourceInfo? source, byte[] update, bool isTitle, bool isDecoy)
     {
         lock (_lock)
         {
@@ -147,6 +154,7 @@ internal sealed class BlurayMenuSession : IDisposable
             }
 
             Source = source;
+            IsDecoy = isDecoy;
             _video = CreateMessage('V', update);
             Publish(_video);
         }

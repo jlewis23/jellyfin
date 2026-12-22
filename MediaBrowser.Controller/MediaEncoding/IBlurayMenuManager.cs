@@ -69,8 +69,9 @@ public interface IBlurayMenuManager
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="position">Where the viewer left the title, for menus that can resume it.</param>
     /// <returns>Whether there was such a session.</returns>
-    bool CallMenu(string sessionId, Guid userId);
+    bool CallMenu(string sessionId, Guid userId, TimeSpan? position);
 
     /// <summary>
     /// Ends a menu.
