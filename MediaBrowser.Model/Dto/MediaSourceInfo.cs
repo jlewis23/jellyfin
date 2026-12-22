@@ -92,6 +92,16 @@ namespace MediaBrowser.Model.Dto
 
         public IsoType? IsoType { get; set; }
 
+        /// <summary>
+        /// Gets or sets the number of the DVD title to play, counted from 1, or <c>null</c> for the main title.
+        /// </summary>
+        public int? DvdTitleNumber { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of the Blu-ray playlist to play, or <c>null</c> for the main title.
+        /// </summary>
+        public int? BlurayPlaylistNumber { get; set; }
+
         public Video3DFormat? Video3DFormat { get; set; }
 
         public IReadOnlyList<MediaStream> MediaStreams { get; set; }

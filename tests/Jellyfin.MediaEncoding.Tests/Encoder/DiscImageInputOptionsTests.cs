@@ -1,0 +1,155 @@
+using System;
+using System.IO;
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.MediaEncoding.Encoder;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.IO;
+using MediaBrowser.Model.MediaInfo;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.MediaEncoding.Tests.Encoder
+{
+    public sealed class DiscImageInputOptionsTests : IDisposable
+    {
+        private readonly string _imagePath = Path.GetTempFileName();
+        private readonly Mock<IBlurayExaminer> _examiner = new();
+        private readonly string _cachePath = Path.Join(Path.GetTempPath(), Path.GetRandomFileName());
+        private readonly MediaEncoder _encoder;
+
+        public DiscImageInputOptionsTests()
+        {
+            var paths = new Mock<IServerApplicationPaths>();
+            paths.SetupGet(p => p.CachePath).Returns(_cachePath);
+            var configuration = new Mock<IServerConfigurationManager>();
+            configuration.SetupGet(c => c.ApplicationPaths).Returns(paths.Object);
+            _encoder = new MediaEncoder(
+                Mock.Of<ILogger<MediaEncoder>>(),
+                configuration.Object,
+                Mock.Of<IFileSystem>(),
+                _examiner.Object,
+                Mock.Of<ILocalizationManager>(),
+                new ConfigurationBuilder().Build(),
+                Mock.Of<IServerConfigurationManager>());
+        }
+
+        public void Dispose()
+        {
+            File.Delete(_imagePath);
+            if (Directory.Exists(_cachePath))
+            {
+                Directory.Delete(_cachePath, true);
+            }
+
+            _encoder.Dispose();
+        }
+
+        private MediaSourceInfo BlurayImage() => new()
+        {
+            Path = _imagePath,
+            Protocol = MediaProtocol.File,
+            VideoType = VideoType.Iso,
+            IsoType = IsoType.BluRay
+        };
+
+        [Fact]
+        public void GetDiscImageInputOptions_BlurayImage_SelectsMainPlaylist()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo { PlaylistName = "00800.MPLS" });
+
+            Assert.Equal("-playlist 800", _encoder.GetDiscImageInputOptions(BlurayImage()));
+        }
+
+        [Fact]
+        public void GetInputArgument_BlurayImageClips_PlaysThemFromScript()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo
+            {
+                PlaylistName = "00800.MPLS",
+                ImageClips = [new BlurayImageClip([(2048, 4096)], TimeSpan.FromSeconds(10), null, null)]
+            });
+
+            var argument = _encoder.GetInputArgument(_imagePath, BlurayImage());
+
+            Assert.Contains($"file 'subfile,,start,2048,end,4096,,:{_imagePath}'\nduration 10\n", File.ReadAllText(argument.Trim('"')), StringComparison.Ordinal);
+            Assert.StartsWith("-f concat ", _encoder.GetDiscImageInputOptions(BlurayImage()), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void GetInputArgument_NoBlurayImageClips_LetsFfmpegOpenImage()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo { PlaylistName = "00800.MPLS", ImageClips = [] });
+
+            Assert.Equal($"bluray:\"{_imagePath}\"", _encoder.GetInputArgument(_imagePath, BlurayImage()));
+        }
+
+        [Fact]
+        public void GetDiscImageInputOptions_SameImage_ScansDiscOnce()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo { PlaylistName = "00001.MPLS" });
+
+            _encoder.GetDiscImageInputOptions(BlurayImage());
+            _encoder.GetDiscImageInputOptions(BlurayImage());
+
+            _examiner.Verify(e => e.GetDiscInfo(_imagePath), Times.Once);
+        }
+
+        [Fact]
+        public void GetDiscImageInputOptions_ImageChanged_ScansDiscAgain()
+        {
+            _examiner.SetupSequence(e => e.GetDiscInfo(_imagePath))
+                .Returns(new BlurayDiscInfo { PlaylistName = "00001.MPLS" })
+                .Returns(new BlurayDiscInfo { PlaylistName = "00002.MPLS" });
+
+            Assert.Equal("-playlist 1", _encoder.GetDiscImageInputOptions(BlurayImage()));
+            File.SetLastWriteTimeUtc(_imagePath, DateTime.UtcNow.AddMinutes(1));
+
+            Assert.Equal("-playlist 2", _encoder.GetDiscImageInputOptions(BlurayImage()));
+        }
+
+        [Fact]
+        public void GetDiscImageInputOptions_ScanFails_LetsFfmpegChoose()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Throws(new InvalidDataException("not a UDF image"));
+
+            Assert.Equal(string.Empty, _encoder.GetDiscImageInputOptions(BlurayImage()));
+        }
+
+        [Fact]
+        public void GetDiscImageInputOptions_NoPlaylistFound_LetsFfmpegChoose()
+        {
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo());
+
+            Assert.Equal(string.Empty, _encoder.GetDiscImageInputOptions(BlurayImage()));
+        }
+
+        [Theory]
+        [InlineData(VideoType.VideoFile, null)]
+        [InlineData(VideoType.BluRay, null)]
+        [InlineData(VideoType.Iso, IsoType.Dvd)]
+        [InlineData(VideoType.Iso, null)]
+        public void GetDiscImageInputOptions_NotBlurayImage_ReturnsEmpty(VideoType videoType, IsoType? isoType)
+        {
+            var source = BlurayImage();
+            source.VideoType = videoType;
+            source.IsoType = isoType;
+
+            Assert.Equal(string.Empty, _encoder.GetDiscImageInputOptions(source));
+            _examiner.Verify(e => e.GetDiscInfo(It.IsAny<string>()), Times.Never);
+        }
+
+        [Fact]
+        public void GetDiscImageInputOptions_MissingImage_ReturnsEmpty()
+        {
+            var source = BlurayImage();
+            source.Path = _imagePath + ".missing";
+
+            Assert.Equal(string.Empty, _encoder.GetDiscImageInputOptions(source));
+        }
+    }
+}

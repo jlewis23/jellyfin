@@ -1,0 +1,508 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.MediaEncoding.BdInfo;
+using MediaBrowser.Model.Dlna;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.MediaInfo;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace MediaBrowser.MediaEncoding.BlurayMenu;
+
+/// <summary>
+/// Runs the menus of Blu-ray images, each in a process of its own.
+/// </summary>
+/// <remarks>
+/// This needs Java, and libbluray in the <c>libbluray</c> folder of the program data: the library and the ones it
+/// needs in <c>bin</c>, and its Java part in <c>java</c>. The menus are programs from the disc, so they run in a
+/// Windows app container, without network access or access to other files. Other systems aren't supported yet.
+/// <para>
+/// This needs more testing. So far it has only run the Java menu of a single disc. Simple menus, which don't use Java,
+/// haven't been tried at all, and neither has running the server as a Windows service.
+/// </para>
+/// </remarks>
+public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
+{
+    private const string ContainerName = "Jellyfin.BlurayMenu";
+    private const string LibraryName = "libbluray-4.dll";
+    private const int MaxSessions = 4;
+    private const int MaxMessageSize = 64 * 1024 * 1024;
+
+    // Decoy playlists of a movie are about as long as the real one.
+    private const double MinDecoyLength = 0.9;
+
+    // Videos shorter than this, such as warnings, play as part of the menu.
+    private static readonly TimeSpan _minTitleLength = TimeSpan.FromSeconds(60);
+
+    private static readonly TimeSpan _reconnectTime = TimeSpan.FromSeconds(30);
+
+    private readonly ConcurrentDictionary<string, BlurayMenuSession> _sessions = new(StringComparer.Ordinal);
+    private readonly IMediaEncoder _mediaEncoder;
+    private readonly IBlurayExaminer _blurayExaminer;
+    private readonly ILogger<BlurayMenuManager> _logger;
+    private readonly string _libraryFolder;
+    private readonly string _workFolder;
+    private readonly CancellationTokenRegistration _stopRegistration;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BlurayMenuManager"/> class.
+    /// </summary>
+    /// <param name="mediaEncoder">The media encoder.</param>
+    /// <param name="blurayExaminer">The Blu-ray examiner.</param>
+    /// <param name="applicationPaths">The application paths.</param>
+    /// <param name="applicationLifetime">The application lifetime.</param>
+    /// <param name="logger">The logger.</param>
+    public BlurayMenuManager(
+        IMediaEncoder mediaEncoder,
+        IBlurayExaminer blurayExaminer,
+        IApplicationPaths applicationPaths,
+        IHostApplicationLifetime applicationLifetime,
+        ILogger<BlurayMenuManager> logger)
+    {
+        _mediaEncoder = mediaEncoder;
+        _blurayExaminer = blurayExaminer;
+        _logger = logger;
+        _libraryFolder = Path.Join(applicationPaths.ProgramDataPath, "libbluray");
+        _workFolder = Path.Join(applicationPaths.CachePath, "bluray-menu");
+
+        // The server waits for open connections before it stops.
+        _stopRegistration = applicationLifetime.ApplicationStopping.Register(CloseAll);
+
+        // The last run may have ended before its menus were cleaned up.
+        if (Directory.Exists(_workFolder))
+        {
+            foreach (var folder in Directory.GetDirectories(_workFolder))
+            {
+                DeleteFolder(folder);
+            }
+        }
+    }
+
+    private static string ProgramPath => Path.Join(AppContext.BaseDirectory, "Jellyfin.BlurayMenu.exe");
+
+    private static string? JavaHome => Environment.GetEnvironmentVariable("JAVA_HOME")?.TrimEnd('\\');
+
+    /// <inheritdoc />
+    public bool IsSupported
+        => OperatingSystem.IsWindows()
+            && File.Exists(ProgramPath)
+            && File.Exists(Path.Join(_libraryFolder, "bin", LibraryName))
+            && JavaHome is { } java
+            && File.Exists(Path.Join(java, "bin", "server", "jvm.dll"));
+
+    /// <inheritdoc />
+    public string? Open(Video video, Guid userId)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+
+        if (!OperatingSystem.IsWindows() || !IsSupported || video.IsoType != IsoType.BluRay || !File.Exists(video.Path))
+        {
+            return null;
+        }
+
+        // Every menu takes a few hundred megabytes of memory. Make room by ending the oldest.
+        foreach (var oldest in _sessions.Values.OrderBy(s => s.StartTime).Take(_sessions.Count - MaxSessions + 1).ToList())
+        {
+            Close(oldest);
+        }
+
+        var id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+        var folder = Path.Join(_workFolder, id);
+        AppContainerProcess process;
+        try
+        {
+            process = StartProcess(video.Path, folder);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not start the menu of Blu-ray image {Path}", video.Path);
+            DeleteFolder(folder);
+            return null;
+        }
+
+        var path = video.Path;
+        var movie = Task.Run(() => _blurayExaminer.GetDiscInfo(path));
+        var session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, movie);
+        _sessions[id] = session;
+        _ = Task.Run(() => ReadMessages(session));
+        _ = Task.Run(() => ReadErrors(session));
+        _ = CloseWhenAbandoned(session);
+        return id;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> StreamUpdates(string sessionId, Guid userId, Stream output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+
+        if (GetSession(sessionId, userId) is not { } session)
+        {
+            return false;
+        }
+
+        try
+        {
+            await session.StreamUpdates(output, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = CloseWhenAbandoned(session);
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool PressKey(string sessionId, Guid userId, BlurayMenuKey key)
+        => Send(sessionId, userId, string.Create(CultureInfo.InvariantCulture, $"key {(int)key}"));
+
+    /// <inheritdoc />
+    public bool EndTitle(string sessionId, Guid userId) => Send(sessionId, userId, "end");
+
+    /// <inheritdoc />
+    public bool CallMenu(string sessionId, Guid userId) => Send(sessionId, userId, "menu");
+
+    /// <inheritdoc />
+    public void Close(string sessionId, Guid userId)
+    {
+        if (GetSession(sessionId, userId) is { } session)
+        {
+            Close(session);
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<MediaSourceInfo> GetOpenPlaylists(Guid videoId)
+        => _sessions.Values
+            .Where(s => s.VideoId.Equals(videoId))
+            .Select(s => s.Source)
+            .OfType<MediaSourceInfo>()
+            .DistinctBy(s => s.Id)
+            .ToList();
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _stopRegistration.Dispose();
+        CloseAll();
+    }
+
+    /// <summary>
+    /// Checks whether a playlist is the movie, or a decoy that plays the movie's clips in another order.
+    /// </summary>
+    /// <param name="playlist">The playlist.</param>
+    /// <param name="movie">The movie's playlist.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    internal static bool IsMovie(BlurayDiscInfo playlist, BlurayDiscInfo movie)
+    {
+        if (string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (playlist.ImageClips is not { Count: > 0 } clips
+            || movie.ImageClips is not { Count: > 1 } movieClips
+            || playlist.HasLoops
+            || playlist.RunTimeTicks < movie.RunTimeTicks * MinDecoyLength)
+        {
+            return false;
+        }
+
+        // The same clips in the same order would be the movie too, but other clips are another cut of it.
+        var starts = clips.Select(c => c.Ranges[0].Start).ToHashSet();
+        return movieClips.All(c => starts.Contains(c.Ranges[0].Start));
+    }
+
+    private BlurayMenuSession? GetSession(string sessionId, Guid userId)
+        => _sessions.TryGetValue(sessionId, out var session) && session.UserId.Equals(userId) ? session : null;
+
+    private bool Send(string sessionId, Guid userId, string command)
+    {
+        if (GetSession(sessionId, userId) is not { } session)
+        {
+            return false;
+        }
+
+        session.Send(command);
+        return true;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private AppContainerProcess StartProcess(string path, string folder)
+    {
+        var container = AppContainerProcess.GetContainer(ContainerName);
+        AppContainerProcess.GrantAccess(Directory.CreateDirectory(folder), container, FileSystemRights.Modify);
+        AppContainerProcess.GrantAccess(new DirectoryInfo(_libraryFolder), container, FileSystemRights.ReadAndExecute);
+
+        // App containers can use the Program Files folder anyway, and the server may not change it.
+        var programFolder = new DirectoryInfo(AppContext.BaseDirectory);
+        if (!programFolder.FullName.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), StringComparison.OrdinalIgnoreCase))
+        {
+            AppContainerProcess.GrantAccess(programFolder, container, FileSystemRights.ReadAndExecute);
+        }
+
+        var environment = new Dictionary<string, string>
+        {
+            ["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            ["PATH"] = Environment.SystemDirectory,
+            ["TEMP"] = folder,
+            ["TMP"] = folder,
+            ["USERPROFILE"] = folder,
+            ["APPDATA"] = folder,
+            ["LOCALAPPDATA"] = folder,
+            ["DOTNET_EnableDiagnostics"] = "0",
+            ["JAVA_HOME"] = JavaHome!,
+            ["LIBBLURAY_CP"] = Path.Join(_libraryFolder, "java") + Path.DirectorySeparatorChar,
+
+            // libbluray gets at the disc's files through Java's security manager, which newer versions leave out. It
+            // only lets the menu write to this temporary folder, not to the one app containers get by default.
+            ["JAVA_TOOL_OPTIONS"] = "-XX:-UsePerfData -Djava.security.manager=allow \"-Djava.io.tmpdir=" + folder + "\""
+        };
+
+        // For finding out why a disc's menu doesn't work; see libbluray's log_control.h.
+        if (Environment.GetEnvironmentVariable("BD_DEBUG_MASK") is { Length: > 0 } debugMask)
+        {
+            environment["BD_DEBUG_MASK"] = debugMask;
+        }
+
+        // Unless the server brings its own .NET, the program needs the one that the server uses.
+        var runtime = Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+        if (File.Exists(Path.Join(runtime, "dotnet.exe")))
+        {
+            environment["DOTNET_ROOT"] = runtime;
+        }
+
+        using var image = File.OpenHandle(path);
+        return AppContainerProcess.Start(
+            container,
+            ProgramPath,
+            (file, input, output) =>
+            [
+                file.ToString(CultureInfo.InvariantCulture),
+                input.ToString(CultureInfo.InvariantCulture),
+                output.ToString(CultureInfo.InvariantCulture),
+                folder,
+                Path.Join(_libraryFolder, "bin", LibraryName)
+            ],
+            environment,
+            folder,
+            image);
+    }
+
+    // See MenuHost for the messages.
+    private async Task ReadMessages(BlurayMenuSession session)
+    {
+        var header = new byte[BlurayMenuSession.HeaderSize];
+        try
+        {
+            while (true)
+            {
+                await session.Process.Output.ReadExactlyAsync(header).ConfigureAwait(false);
+                var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(1));
+                if (length is < 0 or > MaxMessageSize)
+                {
+                    throw new InvalidDataException("The menu sent something else than a message.");
+                }
+
+                var message = new byte[header.Length + length];
+                header.CopyTo(message, 0);
+                await session.Process.Output.ReadExactlyAsync(message.AsMemory(header.Length)).ConfigureAwait(false);
+                switch ((char)header[0])
+                {
+                    case 'S' or 'O':
+                        session.Publish(message);
+                        break;
+                    case 'P' when length == 13:
+                        var version = session.StartPlaylist();
+                        _ = Task.Run(() => ShowPlaylist(session, version, message.AsMemory(header.Length)));
+                        break;
+                    case 'E':
+                        _logger.LogWarning("The menu of Blu-ray image {Path} failed: {Reason}", session.Path, Encoding.UTF8.GetString(message.AsSpan(header.Length)));
+                        session.Publish(message);
+                        break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidDataException)
+        {
+            // The process ended, or was ended.
+            await Task.Delay(TimeSpan.FromSeconds(0.5)).ConfigureAwait(false);
+            _logger.LogDebug(ex, "Menu {Session} ended with exit code {ExitCode:X}", session.Id, session.Process.GetExitCode());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not show the menu of Blu-ray image {Path}", session.Path);
+        }
+
+        Close(session);
+    }
+
+    private async Task ReadErrors(BlurayMenuSession session)
+    {
+        try
+        {
+            using var reader = new StreamReader(session.Process.Errors);
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    _logger.LogDebug("Menu {Session}: {Message}", session.Id, line);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The process was ended.
+        }
+    }
+
+    private async Task ShowPlaylist(BlurayMenuSession session, int version, ReadOnlyMemory<byte> message)
+    {
+        var number = BinaryPrimitives.ReadInt32LittleEndian(message.Span);
+        var title = BinaryPrimitives.ReadInt32LittleEndian(message.Span[4..]);
+        var position = TimeSpan.FromMilliseconds(BinaryPrimitives.ReadUInt32LittleEndian(message.Span[8..]));
+        var hasGraphics = message.Span[12] != 0;
+        try
+        {
+            var playlist = _blurayExaminer.GetPlaylistInfo(session.Path, number);
+            var movie = await session.Movie.ConfigureAwait(false);
+            var isMovie = IsMovie(playlist, movie);
+            if (isMovie && !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase))
+            {
+                // Its position means nothing in the movie.
+                position = TimeSpan.Zero;
+            }
+            else if (!isMovie)
+            {
+                position = BlurayMenuLoop.GetPosition(playlist, position);
+            }
+
+            var source = isMovie ? null : await GetSource(session, number, playlist).ConfigureAwait(false);
+            var runTimeTicks = (isMovie ? movie : playlist).RunTimeTicks ?? 0;
+
+            // Title 0 is the menu. Anything else plays by itself, unless the disc shows graphics over it.
+            var isTitle = isMovie || (title != 0 && !hasGraphics && !playlist.HasLoops && runTimeTicks >= _minTitleLength.Ticks);
+            _logger.LogDebug(
+                "Menu {Session}: playlist {Playlist} in title {Title} at {Position}, movie {IsMovie}, separate {IsTitle}",
+                session.Id,
+                number,
+                title,
+                position,
+                isMovie,
+                isTitle);
+            var update = JsonSerializer.SerializeToUtf8Bytes(new BlurayMenuVideo
+            {
+                MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture),
+                RunTimeTicks = runTimeTicks,
+                StartPositionTicks = position.Ticks,
+                LoopPositionTicks = isMovie ? null : runTimeTicks - BlurayMenuLoop.GetLength(playlist)?.Ticks,
+                IsTitle = isTitle
+            });
+            session.ShowPlaylist(version, source, update, isTitle);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not show playlist {Playlist} of Blu-ray image {Path}", number, session.Path);
+        }
+    }
+
+    private async Task<MediaSourceInfo> GetSource(BlurayMenuSession session, int number, BlurayDiscInfo playlist)
+    {
+        if (session.Sources.TryGetValue(number, out var known))
+        {
+            return known;
+        }
+
+        var source = new MediaSourceInfo
+        {
+            Id = string.Create(CultureInfo.InvariantCulture, $"{session.VideoId:N}-bluray-playlist-{number}").GetMD5().ToString("N", CultureInfo.InvariantCulture),
+            Name = string.Create(CultureInfo.InvariantCulture, $"Playlist {number}"),
+            Path = session.Path,
+            Protocol = MediaProtocol.File,
+            Container = "iso",
+            VideoType = VideoType.Iso,
+            IsoType = IsoType.BluRay,
+            BlurayPlaylistNumber = number
+        };
+        var info = await _mediaEncoder.GetMediaInfo(
+            new MediaInfoRequest { MediaSource = source, MediaType = DlnaProfileType.Video },
+            CancellationToken.None).ConfigureAwait(false);
+        foreach (var type in new[] { MediaStreamType.Audio, MediaStreamType.Subtitle })
+        {
+            BlurayStreamLanguages.Copy(info.MediaStreams, playlist.MediaStreams, type);
+        }
+
+        source.MediaStreams = info.MediaStreams;
+        source.Bitrate = info.Bitrate;
+        source.RunTimeTicks = playlist.RunTimeTicks;
+
+        // An app that opened the image itself would play the movie instead.
+        source.SupportsDirectPlay = false;
+        source.SupportsDirectStream = false;
+        session.Sources[number] = source;
+        return source;
+    }
+
+    private void CloseAll()
+    {
+        foreach (var session in _sessions.Values)
+        {
+            Close(session);
+        }
+    }
+
+    private async Task CloseWhenAbandoned(BlurayMenuSession session)
+    {
+        await Task.Delay(_reconnectTime).ConfigureAwait(false);
+        if (!session.IsConnected)
+        {
+            Close(session);
+        }
+    }
+
+    private void Close(BlurayMenuSession session)
+    {
+        if (_sessions.TryRemove(session.Id, out _))
+        {
+            session.Dispose();
+            DeleteFolder(session.Folder);
+        }
+    }
+
+    private void DeleteFolder(string folder)
+    {
+        // Windows may need a moment to let go of an ended process's files.
+        _ = Task.Run(async () =>
+        {
+            for (var attempt = 0; attempt < 5 && Directory.Exists(folder); attempt++)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                try
+                {
+                    Directory.Delete(folder, true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug(ex, "Could not delete {Folder}", folder);
+                }
+            }
+        });
+    }
+}

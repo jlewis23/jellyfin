@@ -659,11 +659,13 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             CancellationToken cancellationToken)
         {
             var inputPath = _mediaEncoder.GetInputPathArgument(mediaSource.Path, mediaSource);
+            var inputOptions = _mediaEncoder.GetDiscImageInputOptions(mediaSource);
             var outputStreams = new Dictionary<string, MediaStream>();
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-y -i {0}",
-                inputPath);
+                "-y {1}-i {0}",
+                inputPath,
+                string.IsNullOrEmpty(inputOptions) ? string.Empty : inputOptions + " ");
 
             foreach (var subtitleStream in subtitleStreams)
             {

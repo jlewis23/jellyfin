@@ -1,5 +1,6 @@
 #nullable disable
 
+using System.Collections.Generic;
 using MediaBrowser.Model.Entities;
 
 namespace MediaBrowser.Model.MediaInfo;
@@ -38,4 +39,16 @@ public class BlurayDiscInfo
     /// </summary>
     /// <value>The chapters.</value>
     public double[] Chapters { get; set; }
+
+    /// <summary>
+    /// Gets or sets where a disc image (.iso) holds the playlist's clips.
+    /// </summary>
+    /// <value>The clips, or none if they can't be played straight from the image.</value>
+    public IReadOnlyList<BlurayImageClip> ImageClips { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the playlist plays clips over and over, as menus do.
+    /// </summary>
+    /// <value><c>true</c> if it does.</value>
+    public bool HasLoops { get; set; }
 }

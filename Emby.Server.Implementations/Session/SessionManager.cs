@@ -738,7 +738,7 @@ namespace Emby.Server.Implementations.Session
         /// </summary>
         /// <param name="libraryItem">The now playing (displayed) item.</param>
         /// <param name="mediaSourceId">The reported media source id.</param>
-        /// <returns>The item to track progress against.</returns>
+        /// <returns>The item to track progress against, or <c>null</c> if progress shouldn't be tracked.</returns>
         private BaseItem GetProgressItem(BaseItem libraryItem, string mediaSourceId)
         {
             if (libraryItem is Video libraryVideo
@@ -750,6 +750,12 @@ namespace Emby.Server.Implementations.Session
                 if (versionItem is not null)
                 {
                     return versionItem;
+                }
+
+                // A disc's menu can play any of its videos. Only the main one is the item itself.
+                if (libraryVideo.VideoType == VideoType.Iso)
+                {
+                    return null;
                 }
             }
 
@@ -788,7 +794,7 @@ namespace Emby.Server.Implementations.Session
             if (libraryItem is not null)
             {
                 var progressItem = GetProgressItem(libraryItem, info.MediaSourceId);
-                foreach (var user in users)
+                foreach (var user in progressItem is null ? [] : users)
                 {
                     OnPlaybackStart(user, progressItem);
                 }
@@ -929,7 +935,7 @@ namespace Emby.Server.Implementations.Session
             if (libraryItem is not null && !isAutomated)
             {
                 var progressItem = GetProgressItem(libraryItem, info.MediaSourceId);
-                foreach (var user in users)
+                foreach (var user in progressItem is null ? [] : users)
                 {
                     OnPlaybackProgress(user, progressItem, info);
                 }
@@ -1142,7 +1148,7 @@ namespace Emby.Server.Implementations.Session
             if (libraryItem is not null)
             {
                 var progressItem = GetProgressItem(libraryItem, info.MediaSourceId);
-                foreach (var user in users)
+                foreach (var user in progressItem is null ? [] : users)
                 {
                     playedToCompletion = OnPlaybackStopped(user, progressItem, info.PositionTicks, info.Failed);
                 }

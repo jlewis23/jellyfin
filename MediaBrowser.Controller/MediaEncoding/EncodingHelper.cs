@@ -1278,6 +1278,13 @@ namespace MediaBrowser.Controller.MediaEncoding
             }
             else
             {
+                // Disc images need their title selected before -i.
+                var discImageInputOptions = _mediaEncoder.GetDiscImageInputOptions(state.MediaSource);
+                if (!string.IsNullOrEmpty(discImageInputOptions))
+                {
+                    arg.Append(' ').Append(discImageInputOptions);
+                }
+
                 arg.Append(" -i ")
                     .Append(_mediaEncoder.GetInputPathArgument(state));
             }

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using BDInfo;
+using DiscUtils.Udf;
 using Jellyfin.Extensions;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
@@ -38,13 +40,60 @@ public class BdInfoExaminer : IBlurayExaminer
             throw new ArgumentNullException(nameof(path));
         }
 
+        // A file rather than a folder is a disc image (.iso). Read its UDF file system
+        // directly, the way VLC's libbluray does, instead of mounting or extracting it.
+        if (File.Exists(path))
+        {
+            return GetImageInfo(path, BlurayPlaylistSelector.Select);
+        }
+
         var bdrom = new BDROM(BdInfoDirectoryInfo.FromFileSystemPath(_fileSystem, path));
 
         bdrom.Scan();
 
-        // Get the longest playlist
-        var playlist = bdrom.PlaylistFiles.Values.OrderByDescending(p => p.TotalLength).FirstOrDefault(p => p.IsValid);
+        return BuildDiscInfo(BlurayPlaylistSelector.Select(bdrom.PlaylistFiles.Values), false);
+    }
 
+    /// <inheritdoc />
+    public BlurayDiscInfo GetPlaylistInfo(string path, int playlist)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        var name = string.Create(CultureInfo.InvariantCulture, $"{playlist:D5}.MPLS");
+        var info = GetImageInfo(path, playlists => playlists.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
+        BlurayMenuLoop.Shorten(info);
+        return info;
+    }
+
+    private BlurayDiscInfo GetImageInfo(string path, Func<IEnumerable<TSPlaylistFile>, TSPlaylistFile?> selectPlaylist)
+    {
+        using var image = new PositionTrackingStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+        using var reader = new UdfReader(image);
+        var bdrom = new BDROM(new BdInfoUdfDirectoryInfo(reader, path, string.Empty));
+        bdrom.Scan();
+        var playlist = selectPlaylist(bdrom.PlaylistFiles.Values);
+        var info = BuildDiscInfo(playlist, true);
+        if (playlist is not null)
+        {
+            info.ImageClips = BlurayImageClipReader.Read(reader, image, playlist);
+            info.HasLoops = playlist.HasLoops;
+        }
+
+        return info;
+    }
+
+    /// <summary>
+    /// Builds the disc info from the playlist to play.
+    /// </summary>
+    /// <param name="playlist">The playlist, or <c>null</c> if the disc has none.</param>
+    /// <param name="isDiscImage">
+    /// Whether the disc was read from an image. Images are played through ffmpeg's bluray protocol,
+    /// which lists tracks in PID order, so their streams are put in that order. No file paths are
+    /// returned for images, because the clip files only exist inside the image.
+    /// </param>
+    /// <returns>BlurayDiscInfo.</returns>
+    private BlurayDiscInfo BuildDiscInfo(TSPlaylistFile? playlist, bool isDiscImage)
+    {
         var outputStream = new BlurayDiscInfo
         {
             MediaStreams = Array.Empty<MediaStream>()
@@ -59,7 +108,9 @@ public class BdInfoExaminer : IBlurayExaminer
 
         outputStream.RunTimeTicks = TimeSpan.FromSeconds(playlist.TotalLength).Ticks;
 
-        var sortedStreams = playlist.SortedStreams;
+        var sortedStreams = isDiscImage
+            ? playlist.SortedStreams.OrderBy(s => s.PID).ToList()
+            : playlist.SortedStreams;
         var mediaStreams = new List<MediaStream>(sortedStreams.Count);
 
         for (int i = 0; i < sortedStreams.Count; i++)
@@ -72,6 +123,18 @@ public class BdInfoExaminer : IBlurayExaminer
                     break;
                 case TSAudioStream audioStream:
                     AddAudioStream(mediaStreams, i, audioStream);
+                    if (isDiscImage && audioStream.StreamType == TSStreamType.AC3_TRUE_HD_AUDIO)
+                    {
+                        // ffmpeg lists the AC-3 version that comes with TrueHD as a track of its own.
+                        mediaStreams.Add(new MediaStream
+                        {
+                            Codec = "ac3",
+                            Language = audioStream.LanguageCode,
+                            Type = MediaStreamType.Audio,
+                            Index = i
+                        });
+                    }
+
                     break;
                 case TSTextStream:
                 case TSGraphicsStream:
@@ -84,7 +147,11 @@ public class BdInfoExaminer : IBlurayExaminer
 
         outputStream.PlaylistName = playlist.Name;
 
-        if (playlist.StreamClips is not null && playlist.StreamClips.Count > 0)
+        if (isDiscImage)
+        {
+            outputStream.Files = Array.Empty<string>();
+        }
+        else if (playlist.StreamClips is not null && playlist.StreamClips.Count > 0)
         {
             // Get the files in the playlist
             outputStream.Files = playlist.StreamClips.Where(i => i.AngleIndex == 0).Select(i => i.StreamFile.FileInfo.FullName).ToArray();

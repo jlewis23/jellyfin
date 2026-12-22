@@ -1,0 +1,259 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.MediaInfo;
+
+namespace MediaBrowser.MediaEncoding.BlurayMenu;
+
+/// <summary>
+/// One viewer's Blu-ray menu.
+/// </summary>
+internal sealed class BlurayMenuSession : IDisposable
+{
+    /// <summary>
+    /// The size of a message's type and length.
+    /// </summary>
+    public const int HeaderSize = 5;
+
+    // An app that has fallen this far behind isn't going to catch up.
+    private const int MaxWaitingUpdates = 1000;
+
+    // Proxies close connections that stay silent.
+    private static readonly TimeSpan _keepAliveInterval = TimeSpan.FromSeconds(15);
+
+    private readonly Lock _lock = new();
+    private Channel<byte[]>? _updates;
+    private byte[]? _video;
+    private int _version;
+    private bool _isDisposed;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BlurayMenuSession"/> class.
+    /// </summary>
+    /// <param name="id">The session's id.</param>
+    /// <param name="userId">The user.</param>
+    /// <param name="videoId">The Blu-ray image's item id.</param>
+    /// <param name="path">The path of the image.</param>
+    /// <param name="folder">The folder the process works in.</param>
+    /// <param name="process">The process that runs the menu.</param>
+    /// <param name="movie">The disc's movie.</param>
+    public BlurayMenuSession(string id, Guid userId, Guid videoId, string path, string folder, AppContainerProcess process, Task<BlurayDiscInfo> movie)
+    {
+        Id = id;
+        UserId = userId;
+        VideoId = videoId;
+        Path = path;
+        Folder = folder;
+        Process = process;
+        Movie = movie;
+    }
+
+    public string Id { get; }
+
+    public Guid UserId { get; }
+
+    public Guid VideoId { get; }
+
+    public string Path { get; }
+
+    public string Folder { get; }
+
+    public AppContainerProcess Process { get; }
+
+    public DateTime StartTime { get; } = DateTime.UtcNow;
+
+    public bool IsConnected => _updates is not null;
+
+    /// <summary>
+    /// Gets the disc's movie, which takes a moment to look up.
+    /// </summary>
+    public Task<BlurayDiscInfo> Movie { get; }
+
+    /// <summary>
+    /// Gets the media sources of the playlists that were shown.
+    /// </summary>
+    public ConcurrentDictionary<int, MediaSourceInfo> Sources { get; } = new();
+
+    /// <summary>
+    /// Gets the media source of the playlist that is showing, if it isn't the movie.
+    /// </summary>
+    public MediaSourceInfo? Source { get; private set; }
+
+    /// <summary>
+    /// Sends the process a command.
+    /// </summary>
+    /// <param name="command">The command.</param>
+    public void Send(string command)
+    {
+        lock (_lock)
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                Process.Input.Write(Encoding.ASCII.GetBytes(command + "\n"));
+                Process.Input.Flush();
+            }
+            catch (IOException)
+            {
+                // It ended.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Notes that the menu went on to another playlist.
+    /// </summary>
+    /// <returns>The playlist's version, which counts up.</returns>
+    public int StartPlaylist() => Interlocked.Increment(ref _version);
+
+    /// <summary>
+    /// Has the app show a playlist, unless the menu went on to yet another one meanwhile.
+    /// </summary>
+    /// <param name="version">The playlist's version.</param>
+    /// <param name="source">The media source, or <c>null</c> for the movie.</param>
+    /// <param name="update">What to tell the app, as JSON.</param>
+    /// <param name="isTitle">Whether the menu has to wait until the app has played it.</param>
+    public void ShowPlaylist(int version, MediaSourceInfo? source, byte[] update, bool isTitle)
+    {
+        lock (_lock)
+        {
+            if (version != _version)
+            {
+                return;
+            }
+
+            Source = source;
+            _video = CreateMessage('V', update);
+            Publish(_video);
+        }
+
+        if (isTitle)
+        {
+            Send("pause");
+        }
+    }
+
+    /// <summary>
+    /// Passes a message on to the app, if it is connected.
+    /// </summary>
+    /// <param name="message">The message, with its type and length.</param>
+    public void Publish(byte[] message)
+    {
+        lock (_lock)
+        {
+            if (_updates is { } updates && (updates.Reader.Count > MaxWaitingUpdates || !updates.Writer.TryWrite(message)))
+            {
+                updates.Writer.TryComplete();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sends the app everything that changes until it disconnects or the menu ends. Only one app at a time gets
+    /// updates: another one takes over.
+    /// </summary>
+    /// <param name="output">Where to send the updates.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that ends with the updates.</returns>
+    public async Task StreamUpdates(Stream output, CancellationToken cancellationToken)
+    {
+        var updates = Channel.CreateUnbounded<byte[]>();
+        lock (_lock)
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _updates?.Writer.TryComplete();
+            _updates = updates;
+            if (_video is not null)
+            {
+                updates.Writer.TryWrite(_video);
+            }
+        }
+
+        // Start with the whole picture.
+        Send("refresh");
+        try
+        {
+            // Have the app get the response's headers right away.
+            await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            var nextUpdate = updates.Reader.WaitToReadAsync(cancellationToken).AsTask();
+            while (true)
+            {
+                if (await Task.WhenAny(nextUpdate, Task.Delay(_keepAliveInterval, cancellationToken)).ConfigureAwait(false) != nextUpdate)
+                {
+                    await output.WriteAsync(CreateMessage('K', []), cancellationToken).ConfigureAwait(false);
+                }
+                else if (!await nextUpdate.ConfigureAwait(false))
+                {
+                    return;
+                }
+                else
+                {
+                    while (updates.Reader.TryRead(out var update))
+                    {
+                        await output.WriteAsync(update, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    nextUpdate = updates.Reader.WaitToReadAsync(cancellationToken).AsTask();
+                }
+
+                await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The app disconnected.
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                if (_updates == updates)
+                {
+                    _updates = null;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends the menu.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _isDisposed = true;
+            _updates?.Writer.TryComplete();
+        }
+
+        Process.Dispose();
+    }
+
+    private static byte[] CreateMessage(char type, byte[] content)
+    {
+        var message = new byte[HeaderSize + content.Length];
+        message[0] = (byte)type;
+        BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(1), content.Length);
+        content.CopyTo(message, HeaderSize);
+        return message;
+    }
+}

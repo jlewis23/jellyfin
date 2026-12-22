@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace MediaBrowser.MediaEncoding.Dvd;
+
+/// <summary>
+/// Writes the script that has ffmpeg's concat demuxer play a DVD title straight from the disc image.
+/// </summary>
+/// <remarks>
+/// A title's video can lie in several places on the disc, each with timestamps of its own, which the concat
+/// demuxer joins into one timeline. The script also lists the title's tracks as the disc's IFO files do. ffmpeg
+/// would otherwise number tracks in the order it comes across them, and miss subtitles that start late.
+/// </remarks>
+internal static class DvdConcatScript
+{
+    /// <summary>
+    /// The ffmpeg options needed to read a script.
+    /// </summary>
+    public const string InputOptions = "-f concat -safe 0 -protocol_whitelist file,subfile,concat";
+
+    private const int VideoStreamId = 0x1E0;
+
+    // ffmpeg's subfile protocol reads the wrong data from parts of 2 GB and more.
+    private const long MaxChunkSize = 1L << 30;
+
+    /// <summary>
+    /// Writes the script for a title.
+    /// </summary>
+    /// <param name="path">The path of the disc image.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="getLanguage">Turns a two-letter language code into the one to show.</param>
+    /// <returns>The script.</returns>
+    public static string Create(string path, DvdTitleInfo title, Func<string, string> getLanguage)
+    {
+        var script = new StringBuilder("ffconcat version 1.0\n");
+        AppendStream(script, VideoStreamId);
+        foreach (var track in title.Tracks)
+        {
+            AppendStream(script, track.StreamId);
+            if (track.IsSubtitle)
+            {
+                script.Append("stream_codec dvd_subtitle\n");
+                script.Append("stream_extradata ").Append(GetSubtitleHeader(title)).Append('\n');
+            }
+
+            if (!string.IsNullOrEmpty(track.Language))
+            {
+                script.Append("stream_meta language ").Append(getLanguage(track.Language)).Append('\n');
+            }
+
+            if (track.IsCommentary)
+            {
+                script.Append("stream_meta title Commentary\n");
+            }
+        }
+
+        foreach (var part in title.Parts)
+        {
+            script.Append("file '")
+                .Append(GetUrl(path, part.Range).Replace("'", @"'\''", StringComparison.Ordinal))
+                .Append("'\n")
+                .Append(CultureInfo.InvariantCulture, $"duration {part.Duration.TotalSeconds:0.######}\n");
+        }
+
+        return script.ToString();
+    }
+
+    /// <summary>
+    /// Gets the ffmpeg URL of parts of a disc image.
+    /// </summary>
+    /// <param name="path">The path of the image.</param>
+    /// <param name="ranges">The parts of the image.</param>
+    /// <returns>The URL, which reads the parts as if they were one file.</returns>
+    public static string GetUrl(string path, params IReadOnlyList<DvdByteRange> ranges)
+    {
+        var urls = new List<string>();
+        foreach (var range in ranges)
+        {
+            for (var start = range.Start; start < range.End; start += MaxChunkSize)
+            {
+                var end = Math.Min(start + MaxChunkSize, range.End);
+                urls.Add(string.Create(CultureInfo.InvariantCulture, $"subfile,,start,{start},end,{end},,:{path}"));
+            }
+        }
+
+        return urls.Count == 1 ? urls[0] : "concat:" + string.Join('|', urls);
+    }
+
+    private static void AppendStream(StringBuilder script, int id)
+        => script.Append(CultureInfo.InvariantCulture, $"stream\nexact_stream_id 0x{id:x}\n");
+
+    // The colours live in the IFO, not in the video. ffmpeg takes them in the form of a VobSub .idx header.
+    private static string GetSubtitleHeader(DvdTitleInfo title)
+    {
+        var colors = title.Palette.Select(c => string.Create(CultureInfo.InvariantCulture, $"{DvdColor.ToRgb(c):x6}"));
+        var header = string.Create(CultureInfo.InvariantCulture, $"size: 720x{title.Height}\npalette: {string.Join(", ", colors)}\n");
+        return Convert.ToHexString(Encoding.ASCII.GetBytes(header));
+    }
+}

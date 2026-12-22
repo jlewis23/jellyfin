@@ -626,6 +626,8 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<IKeyframeManager, KeyframeManager>();
 
             serviceCollection.AddSingleton<IAttachmentExtractor, MediaBrowser.MediaEncoding.Attachments.AttachmentExtractor>();
+            serviceCollection.AddSingleton<IDvdMenuManager, MediaBrowser.MediaEncoding.Dvd.DvdMenuManager>();
+            serviceCollection.AddSingleton<IBlurayMenuManager, MediaBrowser.MediaEncoding.BlurayMenu.BlurayMenuManager>();
 
             serviceCollection.AddSingleton<ITranscodeManager, TranscodeManager>();
             serviceCollection.AddScoped<MediaInfoHelper>();

@@ -1,0 +1,241 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using MediaBrowser.MediaEncoding.Dvd;
+using Xunit;
+
+namespace Jellyfin.MediaEncoding.Tests.Dvd
+{
+    public class DvdVirtualMachineTests
+    {
+        // Commands as they appear on real discs.
+        private const ulong JumpRootMenu = 0x3006000101830000; // JumpSS VTSM, title set 1, root menu
+        private const ulong JumpTitle1 = 0x3002000000010000;
+        private const ulong JumpTitle2 = 0x3002000000020000;
+        private const ulong CallRootMenu = 0x3008000000830000; // CallSS VTSM, root menu
+        private const ulong Tail = 0x200100000000000D; // LinkTailPGC
+        private const ulong Resume = 0x2001000000000010; // RSM
+        private const ulong Exit = 0x3001000000000000;
+
+        private static readonly DvdCell _still = new(0x02, 255, 0, TimeSpan.FromSeconds(0.5), 0, 9);
+        private static readonly DvdCell _video = new(0x02, 0, 0, TimeSpan.FromSeconds(60), 0, 9);
+
+        private static DvdCommand[] Commands(params ulong[] values) => values.Select(v => new DvdCommand(v)).ToArray();
+
+        private static ulong LinkProgramChain(int number) => 0x2004000000000000UL | (uint)number;
+
+        private static ulong SetRegister(int register, int value) => 0x7100000000000000UL | ((ulong)register << 32) | ((ulong)value << 16);
+
+        private static DvdProgramChain Chain(DvdCell[] cells, DvdCommand[]? pre = null, DvdCommand[]? post = null, int next = 0) => new()
+        {
+            Programs = Enumerable.Range(1, cells.Length).ToArray(),
+            Cells = cells,
+            PreCommands = pre ?? [],
+            PostCommands = post ?? [],
+            CellCommands = [],
+            AudioControl = new int[8],
+            SubpictureControl = new long[32],
+            Palette = new uint[16],
+            NextProgramChain = next
+        };
+
+        private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, params DvdProgramChain[] titles)
+        {
+            var disc = new DvdDisc
+            {
+                FirstPlay = Chain([], firstPlay),
+                MenuVobSector = 100,
+                MenuIsWide = false,
+                MenuHeight = 480,
+                Menus = [],
+                Titles = titles.Select((_, i) => new DvdTitleEntry(i + 1, 1, i + 1, 0)).ToArray(),
+                TitleSets = new Dictionary<int, DvdTitleSet>
+                {
+                    [1] = new DvdTitleSet
+                    {
+                        Number = 1,
+                        MenuVobSector = 200,
+                        TitleVobSector = 300,
+                        MenuIsWide = false,
+                        MenuHeight = 480,
+                        IsWide = false,
+                        Height = 480,
+                        Audio = [],
+                        Subpictures = [],
+                        Menus = [new DvdMenuLanguageUnit("en", menus.Select((m, i) => new DvdMenuEntry(i == 0, i == 0 ? 3 : 0, m)).ToArray())],
+                        Titles = titles
+                            .Select((t, i) => (IReadOnlyList<DvdPartOfTitle>)t.Programs.Select((_, p) => new DvdPartOfTitle(i + 1, p + 1)).ToArray())
+                            .ToArray(),
+                        ProgramChains = titles
+                    }
+                }
+            };
+
+            // Only menu stills have buttons in these discs.
+            return new DvdVirtualMachine(disc, (_, cell) => cell == _still);
+        }
+
+        [Fact]
+        public void Start_FollowsFirstPlayToMenu()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still])], Chain([_video]));
+
+            var stop = player.Start();
+
+            Assert.Equal(DvdDomain.TitleSetMenu, stop.Domain);
+            Assert.Equal((1, 1, 1), (stop.TitleSetNumber, stop.ProgramChainNumber, stop.CellNumber));
+            Assert.Equal(200, stop.VobSector);
+        }
+
+        [Fact]
+        public void Start_MenuVideoWithoutButtons_IsSkipped()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_video, _still])], Chain([_video]));
+
+            Assert.Equal(2, player.Start().CellNumber);
+        }
+
+        [Fact]
+        public void Start_LoopingMenuVideoWithoutButtons_StopsThere()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_video], post: Commands(LinkProgramChain(1)))], Chain([_video]));
+
+            Assert.Equal(DvdDomain.TitleSetMenu, player.Start().Domain);
+        }
+
+        [Fact]
+        public void Start_EndlessJumps_Stops()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([], Commands(LinkProgramChain(1)))], Chain([_video]));
+
+            Assert.Equal(DvdDomain.Stopped, player.Start().Domain);
+        }
+
+        [Fact]
+        public void Activate_PostCommandsChooseByButton()
+        {
+            // Discs often give every button the same command, and look at which one was pressed afterwards.
+            var menu = Chain(
+                [_still],
+                post: Commands(
+                    0x6100000000880000, // g0 = highlighted button
+                    0x7600000004000000, // g0 /= 1024
+                    0x00B1000000010005, // if (g0 != 1) goto 5
+                    JumpTitle1,
+                    JumpTitle2));
+            var player = Player(Commands(JumpRootMenu), [menu], Chain([_video]), Chain([_video]));
+
+            player.Start();
+            Assert.Equal(2, player.Activate(2, new DvdCommand(Tail)).TitleNumber);
+
+            player.Start();
+            Assert.Equal(1, player.Activate(1, new DvdCommand(Tail)).TitleNumber);
+        }
+
+        [Fact]
+        public void Activate_CommandOnlySetsRegister_StaysAtMenu()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still])], Chain([_video]));
+            var menu = player.Start();
+
+            Assert.Same(menu, player.Activate(1, new DvdCommand(SetRegister(3, 7))));
+        }
+
+        [Fact]
+        public void Activate_ChapterButton_StartsTitleThere()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still])], Chain([_video, _video, _video]));
+            player.Start();
+
+            var stop = player.Activate(1, new DvdCommand(0x3005000300010000)); // JumpVTS_PTT 1:3
+
+            Assert.Equal(DvdDomain.Title, stop.Domain);
+            Assert.Equal((1, 3), (stop.TitleNumber, stop.CellNumber));
+        }
+
+        [Fact]
+        public void EndTitle_RunsPostCommands()
+        {
+            var player = Player(Commands(JumpTitle1), [Chain([_still])], Chain([_video, _video], post: Commands(CallRootMenu)));
+
+            Assert.Equal(DvdDomain.Title, player.Start().Domain);
+            Assert.Equal(DvdDomain.TitleSetMenu, player.EndTitle().Domain);
+        }
+
+        [Fact]
+        public void EndTitle_NothingNext_Stops()
+        {
+            var player = Player(Commands(JumpTitle1), [Chain([_still])], Chain([_video]));
+            player.Start();
+
+            Assert.Equal(DvdDomain.Stopped, player.EndTitle().Domain);
+        }
+
+        [Fact]
+        public void CallMenu_ThenResume_ReturnsToPosition()
+        {
+            var player = Player(Commands(JumpTitle1), [Chain([_still])], Chain([_video, _video, _video]));
+            player.Start();
+
+            Assert.Equal(DvdDomain.TitleSetMenu, player.CallMenu(1, 2, TimeSpan.FromSeconds(75)).Domain);
+            var stop = player.Activate(1, new DvdCommand(Resume));
+
+            Assert.Equal(DvdDomain.Title, stop.Domain);
+            Assert.Equal((1, 2), (stop.TitleNumber, stop.CellNumber));
+            Assert.Equal(TimeSpan.FromSeconds(75), stop.ResumePosition);
+        }
+
+        [Fact]
+        public void CallMenu_NoMenus_KeepsPlaying()
+        {
+            var player = Player(Commands(JumpTitle1), [], Chain([_video]));
+            var title = player.Start();
+
+            Assert.Same(title, player.CallMenu(1, 1, TimeSpan.Zero));
+            Assert.Equal(DvdDomain.Stopped, player.EndTitle().Domain);
+        }
+
+        [Fact]
+        public void Activate_Exit_Stops()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still])], Chain([_video]));
+            player.Start();
+
+            Assert.Equal(DvdDomain.Stopped, player.Activate(1, new DvdCommand(Exit)).Domain);
+        }
+
+        [Theory]
+        [InlineData(0x7300000000050000, 10, 15)] // +=
+        [InlineData(0x73000000FFFF0000, 10, 65535)] // += stops at the largest value
+        [InlineData(0x7400000000050000, 10, 5)] // -=
+        [InlineData(0x74000000000B0000, 10, 0)] // -= stops at zero
+        [InlineData(0x7500000000050000, 10, 50)] // *=
+        [InlineData(0x7600000000030000, 10, 3)] // /=
+        [InlineData(0x7600000000000000, 10, 65535)] // /= 0
+        [InlineData(0x7700000000030000, 10, 1)] // %=
+        [InlineData(0x7900000000060000, 10, 2)] // &=
+        [InlineData(0x7A00000000050000, 10, 15)] // |=
+        [InlineData(0x7B00000000060000, 10, 12)] // ^=
+        public void Registers_Arithmetic(ulong command, int before, int after)
+        {
+            var registers = new DvdRegisters();
+
+            Assert.Null(registers.Run(Commands(SetRegister(0, before), command)));
+            Assert.Equal(after, registers.GetGeneral(0));
+        }
+
+        [Fact]
+        public void Registers_EndlessLoop_Ends()
+            => Assert.Null(new DvdRegisters().Run(Commands(0x0001000000000001))); // Goto 1
+
+        [Theory]
+        [InlineData(0x3006000101830000, "JumpSS VTSM vts 1 title 1 menu 3")]
+        [InlineData(0x20A4000000050013, "if (g0 == 5) LinkPGCN 19")]
+        [InlineData(0x00C1000002010015, "if (g0 >= 513) Goto 21")]
+        [InlineData(0x3022000000010004, "if (g0 == g4) JumpTT 1")]
+        [InlineData(0x4600000000000000, "SetHL_BTNN g0")]
+        [InlineData(0x200100000000000D, "LinkTailPGC")]
+        public void Command_ToString_ReadsLikeOtherTools(ulong command, string text)
+            => Assert.StartsWith(text + " [", new DvdCommand(command).ToString(), StringComparison.Ordinal);
+    }
+}

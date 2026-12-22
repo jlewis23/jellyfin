@@ -2,6 +2,7 @@
 #pragma warning disable CS1591
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -23,6 +24,8 @@ using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.MediaEncoding.BdInfo;
+using MediaBrowser.MediaEncoding.Dvd;
 using MediaBrowser.MediaEncoding.Probing;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dlna;
@@ -65,6 +68,13 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
         private readonly Lock _runningProcessesLock = new();
         private readonly List<ProcessWrapper> _runningProcesses = new List<ProcessWrapper>();
+
+        // The main playlist of each Blu-ray image, so the disc isn't rescanned for every ffmpeg call.
+        // Entries are reused only while the image's size and modified time are unchanged.
+        private readonly ConcurrentDictionary<(string Path, int? Playlist), (DateTime LastWriteTimeUtc, long Length, int? Playlist, IReadOnlyList<BlurayImageClip> Clips)> _blurayImagePlaylists = new();
+
+        // Likewise the main title of each DVD image.
+        private readonly ConcurrentDictionary<(string Path, int? TitleNumber), (DateTime LastWriteTimeUtc, long Length, DvdTitleInfo Title)> _dvdImageTitles = new();
 
         // MediaEncoder is registered as a Singleton
         private readonly JsonSerializerOptions _jsonSerializerOptions;
@@ -418,7 +428,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         public Task<MediaInfo> GetMediaInfo(MediaInfoRequest request, CancellationToken cancellationToken)
         {
             var extractChapters = request.ExtractChapters;
-            var extraArgs = GetExtraArguments(request);
+            var extraArgs = (GetExtraArguments(request) + " " + GetDiscImageInputOptions(request.MediaSource)).Trim();
 
             return GetMediaInfoInternal(
                 GetInputArgument(request.MediaSource.Path, request.MediaSource),
@@ -428,6 +438,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 extraArgs,
                 request.MediaType == DlnaProfileType.Audio,
                 request.MediaSource.VideoType,
+                GetDvdImageTitle(request.MediaSource),
                 cancellationToken);
         }
 
@@ -479,6 +490,26 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// <inheritdoc />
         public string GetInputArgument(string inputFile, MediaSourceInfo mediaSource)
         {
+            // ffmpeg can't open a DVD image, so give it a script that plays the title's part of the image.
+            if (mediaSource.IsoType == IsoType.Dvd
+                && string.Equals(inputFile, mediaSource.Path, StringComparison.Ordinal)
+                && GetDvdImageTitle(mediaSource) is { } dvdTitle)
+            {
+                var script = DvdConcatScript.Create(
+                    inputFile,
+                    dvdTitle,
+                    code => _localization.FindLanguageInfo(code)?.ThreeLetterISOLanguageName ?? code);
+                return GetScriptArgument("dvd", script);
+            }
+
+            // ffmpeg can open a Blu-ray image, but only play it from start to end.
+            if (mediaSource.IsoType == IsoType.BluRay
+                && string.Equals(inputFile, mediaSource.Path, StringComparison.Ordinal)
+                && GetBlurayImagePlaylist(mediaSource).Clips is { Count: > 0 } clips)
+            {
+                return GetScriptArgument("bluray", BlurayConcatScript.Create(inputFile, clips));
+            }
+
             var prefix = "file";
             if (mediaSource.IsoType == IsoType.BluRay)
             {
@@ -508,6 +539,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             string probeSizeArgument,
             bool isAudio,
             VideoType? videoType,
+            DvdTitleInfo dvdTitle,
             CancellationToken cancellationToken)
         {
             var args = extractChapters
@@ -588,6 +620,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     }
                 }
 
+                if (dvdTitle is not null)
+                {
+                    ApplyDvdTitleInfo(result, dvdTitle, extractChapters);
+                }
+
                 return new ProbeResultNormalizer(_logger, _localization).GetMediaInfo(result, videoType, isAudio, primaryPath, protocol);
             }
         }
@@ -627,13 +664,29 @@ namespace MediaBrowser.MediaEncoding.Encoder
             ImageFormat? targetFormat,
             CancellationToken cancellationToken)
         {
+            // Image callers describe the source without its path. For a disc image the input file is the image,
+            // and its title has to be looked up from that path.
+            if (mediaSource.IsoType.HasValue && string.IsNullOrEmpty(mediaSource.Path))
+            {
+                mediaSource = new MediaSourceInfo
+                {
+                    Path = inputFile,
+                    Protocol = mediaSource.Protocol,
+                    VideoType = mediaSource.VideoType,
+                    IsoType = mediaSource.IsoType,
+                    DvdTitleNumber = mediaSource.DvdTitleNumber,
+                    BlurayPlaylistNumber = mediaSource.BlurayPlaylistNumber
+                };
+            }
+
             var inputArgument = GetInputPathArgument(inputFile, mediaSource);
+            var inputOptions = GetDiscImageInputOptions(mediaSource);
 
             if (!isAudio)
             {
                 try
                 {
-                    return await ExtractImageInternal(inputArgument, container, videoStream, imageStreamIndex, threedFormat, offset, true, targetFormat, false, cancellationToken).ConfigureAwait(false);
+                    return await ExtractImageInternal(inputArgument, inputOptions, container, videoStream, imageStreamIndex, threedFormat, offset, true, targetFormat, false, cancellationToken).ConfigureAwait(false);
                 }
                 catch (ArgumentException)
                 {
@@ -645,7 +698,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
             }
 
-            return await ExtractImageInternal(inputArgument, container, videoStream, imageStreamIndex, threedFormat, offset, false, targetFormat, isAudio, cancellationToken).ConfigureAwait(false);
+            return await ExtractImageInternal(inputArgument, inputOptions, container, videoStream, imageStreamIndex, threedFormat, offset, false, targetFormat, isAudio, cancellationToken).ConfigureAwait(false);
         }
 
         private string GetImageResolutionParameter()
@@ -673,6 +726,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
         private async Task<string> ExtractImageInternal(
             string inputPath,
+            string inputOptions,
             string container,
             MediaStream videoStream,
             int? imageStreamIndex,
@@ -749,14 +803,15 @@ namespace MediaBrowser.MediaEncoding.Encoder
             var mapArg = imageStreamIndex.HasValue ? (" -map 0:" + imageStreamIndex.Value.ToString(CultureInfo.InvariantCulture)) : string.Empty;
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-i {0}{1} -threads {2} -v quiet -vframes 1 -vf \"{3}\"{4}{5} -f image2 \"{6}\"",
+                "{7}-i {0}{1} -threads {2} -v quiet -vframes 1 -vf \"{3}\"{4}{5} -f image2 \"{6}\"",
                 inputPath,
                 mapArg,
                 _threads,
                 vf,
                 isAudio ? string.Empty : GetImageResolutionParameter(),
                 EncodingHelper.GetVideoSyncOption("-1", EncoderVersion), // auto decide fps mode
-                tempExtractPath);
+                tempExtractPath,
+                string.IsNullOrEmpty(inputOptions) ? string.Empty : inputOptions + " ");
 
             if (offset.HasValue)
             {
@@ -1321,6 +1376,206 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 VideoType.BluRay => GetInputArgument(GetPrimaryPlaylistM2tsFiles(path), mediaSource),
                 _ => GetInputArgument(path, mediaSource)
             };
+        }
+
+        /// <inheritdoc />
+        public string GetDiscImageInputOptions(MediaSourceInfo mediaSource)
+        {
+            if (GetDvdImageTitle(mediaSource) is not null)
+            {
+                return DvdConcatScript.InputOptions;
+            }
+
+            var (playlist, clips) = GetBlurayImagePlaylist(mediaSource);
+            if (clips.Count > 0)
+            {
+                return DvdConcatScript.InputOptions;
+            }
+
+            return playlist.HasValue
+                ? string.Format(CultureInfo.InvariantCulture, "-playlist {0}", playlist.Value)
+                : string.Empty;
+        }
+
+        /// <summary>
+        /// Gets the playlist Jellyfin treats as the main title of a Blu-ray image, the same one BDInfo reads
+        /// chapters and tracks from.
+        /// </summary>
+        /// <param name="mediaSource">The media source.</param>
+        /// <returns>
+        /// The playlist's number, or <c>null</c> to let ffmpeg pick the longest title itself, and its clips, or none
+        /// if ffmpeg has to find them.
+        /// </returns>
+        private (int? Playlist, IReadOnlyList<BlurayImageClip> Clips) GetBlurayImagePlaylist(MediaSourceInfo mediaSource)
+        {
+            if (mediaSource is null
+                || mediaSource.IsoType != IsoType.BluRay
+                || mediaSource.Protocol != MediaProtocol.File
+                || string.IsNullOrEmpty(mediaSource.Path))
+            {
+                return (null, []);
+            }
+
+            var path = mediaSource.Path;
+            var file = new FileInfo(path);
+            if (!file.Exists)
+            {
+                return (null, []);
+            }
+
+            if (_blurayImagePlaylists.TryGetValue((path, mediaSource.BlurayPlaylistNumber), out var cached)
+                && cached.LastWriteTimeUtc == file.LastWriteTimeUtc
+                && cached.Length == file.Length)
+            {
+                return (cached.Playlist, cached.Clips);
+            }
+
+            int? playlist = null;
+            IReadOnlyList<BlurayImageClip> clips = [];
+            try
+            {
+                var discInfo = mediaSource.BlurayPlaylistNumber is { } number
+                    ? _blurayExaminer.GetPlaylistInfo(path, number)
+                    : _blurayExaminer.GetDiscInfo(path);
+                clips = discInfo.ImageClips ?? [];
+
+                // The playlist name looks like "00800.MPLS".
+                if (int.TryParse(Path.GetFileNameWithoutExtension(discInfo.PlaylistName), NumberStyles.None, CultureInfo.InvariantCulture, out var playlistNumber))
+                {
+                    playlist = playlistNumber;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not read the playlists of Blu-ray image {Path}; ffmpeg will choose the title", path);
+            }
+
+            _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist, clips);
+            return (playlist, clips);
+        }
+
+        /// <summary>
+        /// Gets the main title of a DVD image, read from the disc's IFO files.
+        /// </summary>
+        /// <param name="mediaSource">The media source.</param>
+        /// <returns>The main title, or <c>null</c> if the source isn't a DVD image or its titles can't be read.</returns>
+        internal DvdTitleInfo GetDvdImageTitle(MediaSourceInfo mediaSource)
+        {
+            if (mediaSource is null
+                || mediaSource.IsoType != IsoType.Dvd
+                || mediaSource.Protocol != MediaProtocol.File
+                || string.IsNullOrEmpty(mediaSource.Path))
+            {
+                return null;
+            }
+
+            var path = mediaSource.Path;
+            var file = new FileInfo(path);
+            if (!file.Exists)
+            {
+                return null;
+            }
+
+            if (_dvdImageTitles.TryGetValue((path, mediaSource.DvdTitleNumber), out var cached)
+                && cached.LastWriteTimeUtc == file.LastWriteTimeUtc
+                && cached.Length == file.Length)
+            {
+                return cached.Title;
+            }
+
+            DvdTitleInfo title = null;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
+                title = mediaSource.DvdTitleNumber is { } titleNumber
+                    ? DvdImageReader.ReadTitle(stream, titleNumber)
+                    : DvdImageReader.ReadMainTitle(stream);
+                if (title is null)
+                {
+                    _logger.LogWarning("Found no playable DVD-Video title in {Path}", path);
+                }
+                else
+                {
+                    _logger.LogDebug(
+                        "DVD image {Path}: playing title {Title} ({Duration}, {Chapters} chapters, {Parts} part(s))",
+                        path,
+                        title.TitleNumber,
+                        title.Duration,
+                        title.Chapters.Count,
+                        title.Parts.Count);
+
+                    if (title.HasInterleavedCells)
+                    {
+                        _logger.LogWarning(
+                            "Title {Title} of DVD image {Path} interleaves several angles or versions; playback may show parts of the others",
+                            title.TitleNumber,
+                            path);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not read the titles of DVD image {Path}", path);
+            }
+
+            _dvdImageTitles[(path, mediaSource.DvdTitleNumber)] = (file.LastWriteTimeUtc, file.Length, title);
+            return title;
+        }
+
+        /// <summary>
+        /// Writes a script for ffmpeg to play a disc image from, unless it is there already.
+        /// </summary>
+        /// <param name="prefix">What the script's name starts with.</param>
+        /// <param name="script">The script.</param>
+        /// <returns>The quoted input argument.</returns>
+        private string GetScriptArgument(string prefix, string script)
+        {
+            // Named after its contents, so a changed image gets a new script.
+            var folder = Path.Join(_configurationManager.ApplicationPaths.CachePath, "concat");
+            var scriptPath = Path.Join(folder, prefix + "-" + script.GetMD5().ToString("N", CultureInfo.InvariantCulture) + ".concat");
+            if (!File.Exists(scriptPath))
+            {
+                Directory.CreateDirectory(folder);
+                var temporaryPath = scriptPath + "." + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+                File.WriteAllText(temporaryPath, script);
+                File.Move(temporaryPath, scriptPath, true);
+            }
+
+            return "\"" + scriptPath.EscapeProcessArgument() + "\"";
+        }
+
+        /// <summary>
+        /// Adds a DVD title's playing time and chapters, which come from the disc's IFO files, to ffprobe's view of it.
+        /// </summary>
+        /// <param name="result">The ffprobe result.</param>
+        /// <param name="title">The DVD title.</param>
+        /// <param name="extractChapters">Whether chapters were requested.</param>
+        internal static void ApplyDvdTitleInfo(InternalMediaInfoResult result, DvdTitleInfo title, bool extractChapters)
+        {
+            if (result.Format is not null && title.Duration > TimeSpan.Zero)
+            {
+                result.Format.Duration = title.Duration.TotalSeconds.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (extractChapters && (result.Chapters is null || result.Chapters.Count == 0) && title.Chapters.Count > 0)
+            {
+                var chapters = new List<MediaChapter>(title.Chapters.Count);
+                for (var i = 0; i < title.Chapters.Count; i++)
+                {
+                    var end = i + 1 < title.Chapters.Count ? title.Chapters[i + 1] : title.Duration;
+                    chapters.Add(new MediaChapter
+                    {
+                        Id = i,
+                        TimeBase = "1/10000000",
+                        Start = title.Chapters[i].Ticks,
+                        StartTime = title.Chapters[i].TotalSeconds.ToString(CultureInfo.InvariantCulture),
+                        End = end.Ticks,
+                        EndTime = end.TotalSeconds.ToString(CultureInfo.InvariantCulture)
+                    });
+                }
+
+                result.Chapters = chapters;
+            }
         }
 
         /// <inheritdoc />
