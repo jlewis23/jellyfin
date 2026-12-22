@@ -116,6 +116,17 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.False(DvdMenuReader.HasButtons(image, 0, _cell));
         }
 
+        [Theory]
+        [InlineData(2, 2, 3, 3, false)]
+        [InlineData(0, 0, 719, 1, false)]
+        [InlineData(388, 262, 528, 308, true)]
+        public void HasButtons_OnlyCountsVisibleOnes(int left, int top, int right, int bottom, bool expected)
+        {
+            using var image = Image(NavigationPack(900, (0, left, top, right, bottom)), new byte[SectorSize], new byte[SectorSize]);
+
+            Assert.Equal(expected, DvdMenuReader.HasButtons(image, 0, _cell));
+        }
+
         [Fact]
         public void Read_SubpictureOverTwoPackets_IsJoined()
         {
