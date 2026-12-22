@@ -112,6 +112,7 @@ public class BdInfoExaminer : IBlurayExaminer
             ? playlist.SortedStreams.OrderBy(s => s.PID).ToList()
             : playlist.SortedStreams;
         var mediaStreams = new List<MediaStream>(sortedStreams.Count);
+        var streamPids = new List<int>(sortedStreams.Count);
 
         for (int i = 0; i < sortedStreams.Count; i++)
         {
@@ -141,9 +142,15 @@ public class BdInfoExaminer : IBlurayExaminer
                     AddSubtitleStream(mediaStreams, i, stream);
                     break;
             }
+
+            while (streamPids.Count < mediaStreams.Count)
+            {
+                streamPids.Add(stream.PID);
+            }
         }
 
         outputStream.MediaStreams = mediaStreams.ToArray();
+        outputStream.StreamPids = streamPids;
 
         outputStream.PlaylistName = playlist.Name;
 

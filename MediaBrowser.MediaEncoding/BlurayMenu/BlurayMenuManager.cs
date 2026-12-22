@@ -15,11 +15,13 @@ using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.MediaEncoding.BdInfo;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -34,7 +36,7 @@ namespace MediaBrowser.MediaEncoding.BlurayMenu;
 /// needs in <c>bin</c>, and its Java part in <c>java</c>. The menus are programs from the disc, so they run in a
 /// Windows app container, without network access or access to other files. Other systems aren't supported yet.
 /// <para>
-/// This needs more testing. So far it has only run the Java menu of a single disc. Simple menus, which don't use Java,
+/// This needs more testing. So far it has only run the Java menus of two discs. Simple menus, which don't use Java,
 /// haven't been tried at all, and neither has running the server as a Windows service.
 /// </para>
 /// </remarks>
@@ -44,6 +46,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private const string LibraryName = "libbluray-4.dll";
     private const int MaxSessions = 4;
     private const int MaxMessageSize = 64 * 1024 * 1024;
+    private const int SubtitlesOff = 0xFFFF;
+    private const string DefaultLanguage = "eng";
 
     // Decoy playlists of a movie are about as long as the real one.
     private const double MinDecoyLength = 0.9;
@@ -56,6 +60,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private readonly ConcurrentDictionary<string, BlurayMenuSession> _sessions = new(StringComparer.Ordinal);
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IBlurayExaminer _blurayExaminer;
+    private readonly IUserManager _userManager;
+    private readonly ILocalizationManager _localizationManager;
     private readonly ILogger<BlurayMenuManager> _logger;
     private readonly string _libraryFolder;
     private readonly string _workFolder;
@@ -66,18 +72,24 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     /// </summary>
     /// <param name="mediaEncoder">The media encoder.</param>
     /// <param name="blurayExaminer">The Blu-ray examiner.</param>
+    /// <param name="userManager">The user manager.</param>
+    /// <param name="localizationManager">The localization manager.</param>
     /// <param name="applicationPaths">The application paths.</param>
     /// <param name="applicationLifetime">The application lifetime.</param>
     /// <param name="logger">The logger.</param>
     public BlurayMenuManager(
         IMediaEncoder mediaEncoder,
         IBlurayExaminer blurayExaminer,
+        IUserManager userManager,
+        ILocalizationManager localizationManager,
         IApplicationPaths applicationPaths,
         IHostApplicationLifetime applicationLifetime,
         ILogger<BlurayMenuManager> logger)
     {
         _mediaEncoder = mediaEncoder;
         _blurayExaminer = blurayExaminer;
+        _userManager = userManager;
+        _localizationManager = localizationManager;
         _logger = logger;
         _libraryFolder = Path.Join(applicationPaths.ProgramDataPath, "libbluray");
         _workFolder = Path.Join(applicationPaths.CachePath, "bluray-menu");
@@ -125,10 +137,11 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
         var id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         var folder = Path.Join(_workFolder, id);
+        var user = _userManager.GetUserById(userId);
         AppContainerProcess process;
         try
         {
-            process = StartProcess(video.Path, folder);
+            process = StartProcess(video.Path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
         }
         catch (Exception ex)
         {
@@ -139,7 +152,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
         var path = video.Path;
         var movie = Task.Run(() => _blurayExaminer.GetDiscInfo(path));
-        var session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, movie);
+        var session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, movie, video.GetMediaStreams());
         _sessions[id] = session;
         _ = Task.Run(() => ReadMessages(session));
         _ = Task.Run(() => ReadErrors(session));
@@ -230,6 +243,26 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
         return movieClips.All(c => starts.Contains(c.Ranges[0].Start));
     }
 
+    /// <summary>
+    /// Finds a track of the disc among those that ffmpeg found.
+    /// </summary>
+    /// <param name="disc">The disc's tracks, in the same order.</param>
+    /// <param name="streams">The tracks that ffmpeg found.</param>
+    /// <param name="type">The kind of track.</param>
+    /// <param name="pid">The track's packet id.</param>
+    /// <returns>The track's index, or <c>null</c> if it isn't there.</returns>
+    internal static int? GetStreamIndex(BlurayDiscInfo disc, IEnumerable<MediaStream> streams, MediaStreamType type, int pid)
+    {
+        var pids = disc.MediaStreams.Zip(disc.StreamPids).Where(s => s.First.Type == type).Select(s => s.Second).ToList();
+        var tracks = streams.Where(s => s.Type == type && !s.IsExternal).OrderBy(s => s.Index).ToList();
+        var number = pids.IndexOf(pid);
+        return number >= 0 && pids.Count == tracks.Count ? tracks[number].Index : null;
+    }
+
+    // Discs know languages by the same codes as ISO 639-2/T.
+    private string GetLanguage(string? preference)
+        => string.IsNullOrEmpty(preference) ? DefaultLanguage : _localizationManager.FindLanguageInfo(preference)?.ThreeLetterISOLanguageName ?? DefaultLanguage;
+
     private BlurayMenuSession? GetSession(string sessionId, Guid userId)
         => _sessions.TryGetValue(sessionId, out var session) && session.UserId.Equals(userId) ? session : null;
 
@@ -245,7 +278,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    private AppContainerProcess StartProcess(string path, string folder)
+    private AppContainerProcess StartProcess(string path, string folder, string audioLanguage, string subtitleLanguage)
     {
         var container = AppContainerProcess.GetContainer(ContainerName);
         AppContainerProcess.GrantAccess(Directory.CreateDirectory(folder), container, FileSystemRights.Modify);
@@ -299,7 +332,9 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 input.ToString(CultureInfo.InvariantCulture),
                 output.ToString(CultureInfo.InvariantCulture),
                 folder,
-                Path.Join(_libraryFolder, "bin", LibraryName)
+                Path.Join(_libraryFolder, "bin", LibraryName),
+                audioLanguage,
+                subtitleLanguage
             ],
             environment,
             folder,
@@ -329,7 +364,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
                     case 'S' or 'O':
                         session.Publish(message);
                         break;
-                    case 'P' when length == 13:
+                    case 'P' when length == 17:
                         var version = session.StartPlaylist();
                         _ = Task.Run(() => ShowPlaylist(session, version, message.AsMemory(header.Length)));
                         break;
@@ -379,6 +414,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
         var title = BinaryPrimitives.ReadInt32LittleEndian(message.Span[4..]);
         var position = TimeSpan.FromMilliseconds(BinaryPrimitives.ReadUInt32LittleEndian(message.Span[8..]));
         var hasGraphics = message.Span[12] != 0;
+        int audio = BinaryPrimitives.ReadUInt16LittleEndian(message.Span[13..]);
+        int subtitles = BinaryPrimitives.ReadUInt16LittleEndian(message.Span[15..]);
         try
         {
             var playlist = _blurayExaminer.GetPlaylistInfo(session.Path, number);
@@ -395,6 +432,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
             }
 
             var source = isMovie ? null : await GetSource(session, number, playlist).ConfigureAwait(false);
+            var streams = source?.MediaStreams ?? session.MovieStreams;
             var runTimeTicks = (isMovie ? movie : playlist).RunTimeTicks ?? 0;
 
             // Title 0 is the menu. Anything else plays by itself, unless the disc shows graphics over it.
@@ -413,6 +451,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 RunTimeTicks = runTimeTicks,
                 StartPositionTicks = position.Ticks,
                 LoopPositionTicks = isMovie ? null : runTimeTicks - BlurayMenuLoop.GetLength(playlist)?.Ticks,
+                AudioStreamIndex = GetStreamIndex(isMovie ? movie : playlist, streams, MediaStreamType.Audio, audio),
+                SubtitleStreamIndex = subtitles == SubtitlesOff ? -1 : GetStreamIndex(isMovie ? movie : playlist, streams, MediaStreamType.Subtitle, subtitles),
                 IsTitle = isTitle
             });
             session.ShowPlaylist(version, source, update, isTitle);

@@ -26,6 +26,16 @@ public class BlurayMenuVideo
     public long? LoopPositionTicks { get; set; }
 
     /// <summary>
+    /// Gets or sets the sound that the disc chose, by its settings or by those in its menus.
+    /// </summary>
+    public int? AudioStreamIndex { get; set; }
+
+    /// <summary>
+    /// Gets or sets the subtitles that the disc chose, or -1 if they are off.
+    /// </summary>
+    public int? SubtitleStreamIndex { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether this is a title to play by itself, such as the movie, and not part
     /// of the menu. The menu waits until it is told that the title ended, or that the viewer wants the menu back.
     /// </summary>

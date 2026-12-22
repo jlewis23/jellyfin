@@ -17,6 +17,12 @@ public class BlurayDiscInfo
     public MediaStream[] MediaStreams { get; set; }
 
     /// <summary>
+    /// Gets or sets the packet ids of the media streams, which tell the streams of a disc apart.
+    /// </summary>
+    /// <value>The packet id of each media stream.</value>
+    public IReadOnlyList<int> StreamPids { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the run time ticks.
     /// </summary>
     /// <value>The run time ticks.</value>

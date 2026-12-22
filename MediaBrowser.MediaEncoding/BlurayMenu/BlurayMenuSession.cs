@@ -1,12 +1,14 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
 
 namespace MediaBrowser.MediaEncoding.BlurayMenu;
@@ -43,7 +45,16 @@ internal sealed class BlurayMenuSession : IDisposable
     /// <param name="folder">The folder the process works in.</param>
     /// <param name="process">The process that runs the menu.</param>
     /// <param name="movie">The disc's movie.</param>
-    public BlurayMenuSession(string id, Guid userId, Guid videoId, string path, string folder, AppContainerProcess process, Task<BlurayDiscInfo> movie)
+    /// <param name="movieStreams">The tracks of the movie.</param>
+    public BlurayMenuSession(
+        string id,
+        Guid userId,
+        Guid videoId,
+        string path,
+        string folder,
+        AppContainerProcess process,
+        Task<BlurayDiscInfo> movie,
+        IReadOnlyList<MediaStream> movieStreams)
     {
         Id = id;
         UserId = userId;
@@ -52,6 +63,7 @@ internal sealed class BlurayMenuSession : IDisposable
         Folder = folder;
         Process = process;
         Movie = movie;
+        MovieStreams = movieStreams;
     }
 
     public string Id { get; }
@@ -74,6 +86,8 @@ internal sealed class BlurayMenuSession : IDisposable
     /// Gets the disc's movie, which takes a moment to look up.
     /// </summary>
     public Task<BlurayDiscInfo> Movie { get; }
+
+    public IReadOnlyList<MediaStream> MovieStreams { get; }
 
     /// <summary>
     /// Gets the media sources of the playlists that were shown.

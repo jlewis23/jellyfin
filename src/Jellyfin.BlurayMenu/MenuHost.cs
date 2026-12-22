@@ -24,7 +24,8 @@ namespace Jellyfin.BlurayMenu;
 /// <item><c>S</c>: the graphics' width and height, two bytes each. They start out transparent.</item>
 /// <item><c>O</c>: the left and top edge of a changed area, two bytes each, and its picture as PNG.</item>
 /// <item><c>P</c>: a playlist started. Its number and title, four bytes each, its position in milliseconds in four
-/// bytes, and a byte that says whether the menu shows graphics over it.</item>
+/// bytes, a byte that says whether the menu shows graphics over it, and the packet ids of the sound and subtitles that
+/// the disc chose, two bytes each. They are zero if there are none, and 0xFFFF for subtitles that are off.</item>
 /// <item><c>E</c>: the disc can't go on, with the reason as text.</item>
 /// </list>
 /// All numbers are little-endian.
@@ -37,6 +38,8 @@ internal sealed unsafe class MenuHost : IDisposable
     private const int ReadSize = 6144 * 16;
     private const double TicksPerSecond = 90000;
     private const uint FirstPlayTitle = 0xFFFF;
+
+    private const ushort SubtitlesOff = 0xFFFF;
 
     private const uint KeyPressed = 0x80000000;
     private const uint KeyTyped = 0x40000000;
@@ -55,6 +58,8 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private readonly FileStream _image;
     private readonly string _workFolder;
+    private readonly string _audioLanguage;
+    private readonly string _subtitleLanguage;
     private readonly FileStream _input;
     private readonly FileStream _output;
     private readonly ConcurrentQueue<string> _commands = new();
@@ -77,6 +82,11 @@ internal sealed unsafe class MenuHost : IDisposable
     private uint? _playlist;
     private TimeSpan? _newPlaylistTime;
 
+    // These count from 1, in the order of the playlist.
+    private uint _audioStream;
+    private uint _subtitleStream;
+    private bool _hasSubtitles;
+
     // When the video that was read last should play: libbluray's time, and the clock's.
     private double _videoStart;
     private TimeSpan? _clockStart;
@@ -88,12 +98,16 @@ internal sealed unsafe class MenuHost : IDisposable
     /// <param name="input">The handle to read commands from.</param>
     /// <param name="output">The handle to write messages to.</param>
     /// <param name="workFolder">The folder to work in.</param>
-    public MenuHost(nint image, nint input, nint output, string workFolder)
+    /// <param name="audioLanguage">The language the viewer prefers for sound, as a three-letter code.</param>
+    /// <param name="subtitleLanguage">The language the viewer prefers for subtitles, as a three-letter code.</param>
+    public MenuHost(nint image, nint input, nint output, string workFolder, string audioLanguage, string subtitleLanguage)
     {
         _image = new FileStream(new SafeFileHandle(image, false), FileAccess.Read, 0);
         _input = new FileStream(new SafeFileHandle(input, true), FileAccess.Read, 1);
         _output = new FileStream(new SafeFileHandle(output, true), FileAccess.Write, 1);
         _workFolder = workFolder;
+        _audioLanguage = audioLanguage;
+        _subtitleLanguage = subtitleLanguage;
         _instance = this;
     }
 
@@ -108,8 +122,8 @@ internal sealed unsafe class MenuHost : IDisposable
         _ = LibBluray.SetPlayerSettingText(_bd, SettingPersistentRoot, Path.Join(_workFolder, "persistent"));
         _ = LibBluray.SetPlayerSettingText(_bd, SettingCacheRoot, Path.Join(_workFolder, "cache"));
         _ = LibBluray.SetPlayerSettingText(_bd, SettingJavaHome, Environment.GetEnvironmentVariable("JAVA_HOME") ?? string.Empty);
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingAudioLanguage, "eng");
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingSubtitleLanguage, "eng");
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingAudioLanguage, _audioLanguage);
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingSubtitleLanguage, _subtitleLanguage);
         _ = LibBluray.SetPlayerSettingText(_bd, SettingMenuLanguage, "eng");
         _ = LibBluray.SetPlayerSettingText(_bd, SettingCountry, "US");
         _ = LibBluray.SetPlayerSetting(_bd, SettingRegion, 1);
@@ -279,6 +293,15 @@ internal sealed unsafe class MenuHost : IDisposable
                 _newPlaylistTime = _clock.Elapsed;
                 _clockStart = null;
                 break;
+            case EventAudioStream:
+                _audioStream = bdEvent.Value;
+                break;
+            case EventSubtitleStream:
+                _subtitleStream = bdEvent.Value;
+                break;
+            case EventSubtitles:
+                _hasSubtitles = bdEvent.Value != 0;
+                break;
             case EventSeek:
                 if (!_isEndingPlaylist)
                 {
@@ -340,7 +363,7 @@ internal sealed unsafe class MenuHost : IDisposable
         }
 
         _newPlaylistTime = null;
-        var message = new byte[13];
+        var message = new byte[17];
         BinaryPrimitives.WriteUInt32LittleEndian(message, playlist);
         BinaryPrimitives.WriteUInt32LittleEndian(message.AsSpan(4), _title);
         BinaryPrimitives.WriteUInt32LittleEndian(message.AsSpan(8), (uint)(_videoStart * 1000));
@@ -349,8 +372,35 @@ internal sealed unsafe class MenuHost : IDisposable
             message[12] = _planes[0]?.HasVisiblePixels() == true || _planes[1]?.HasVisiblePixels() == true ? (byte)1 : (byte)0;
         }
 
+        var (audio, subtitles) = GetChosenTracks(playlist);
+        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(13), audio);
+        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(15), subtitles);
         Send('P', message);
     }
+
+    private (ushort Audio, ushort Subtitles) GetChosenTracks(uint playlist)
+    {
+        var info = LibBluray.GetPlaylistInfo(_bd, playlist, 0);
+        if (info is null)
+        {
+            return default;
+        }
+
+        ushort audio = 0;
+        ushort subtitles = 0;
+        if (info->ClipCount > 0)
+        {
+            var clip = info->Clips[0];
+            audio = GetPid(clip.AudioStreams, clip.AudioStreamCount, _audioStream);
+            subtitles = _hasSubtitles ? GetPid(clip.SubtitleStreams, clip.SubtitleStreamCount, _subtitleStream) : SubtitlesOff;
+        }
+
+        LibBluray.FreeTitleInfo(info);
+        return (audio, subtitles);
+    }
+
+    private static ushort GetPid(StreamInfo* streams, int count, uint number)
+        => number >= 1 && number <= count ? streams[number - 1].Pid : (ushort)0;
 
     private void SendOverlay()
     {
