@@ -2997,6 +2997,21 @@ namespace MediaBrowser.Controller.MediaEncoding
                         Math.Round(seconds)));
             }
 
+            // The sound of disc titles can end long before the picture, which browsers don't play past. Fill it up with
+            // silence, which has no timestamps to go by if there is no sound left at all.
+            if (state.MediaSource?.RunTimeTicks is > 0 and var runTimeTicks
+                && !string.IsNullOrEmpty(_mediaEncoder.GetDiscImageInputOptions(state.MediaSource)))
+            {
+                var startTicks = state.BaseRequest?.StartTimeTicks ?? 0;
+                var firstTicks = isCopyingTimestamps ? startTicks : 0;
+                filters.Add(
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "apad=whole_dur={1:0.###},asetpts='if(isnan(PTS),N/SR/TB,PTS)',atrim=start={0:0.###}:end={1:0.###}",
+                        TimeSpan.FromTicks(firstTicks).TotalSeconds,
+                        TimeSpan.FromTicks(firstTicks + runTimeTicks - startTicks).TotalSeconds));
+            }
+
             if (filters.Count > 0)
             {
                 return " -af \"" + string.Join(',', filters) + "\"";
