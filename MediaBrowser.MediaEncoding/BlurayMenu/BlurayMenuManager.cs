@@ -250,19 +250,19 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     /// <summary>
-    /// Finds a track of the disc among those that ffmpeg found.
+    /// Finds a track that the disc chose among those that ffmpeg found.
     /// </summary>
-    /// <param name="disc">The disc's tracks, in the same order.</param>
+    /// <param name="disc">The playlist that the disc numbers its tracks by.</param>
     /// <param name="streams">The tracks that ffmpeg found.</param>
     /// <param name="type">The kind of track.</param>
-    /// <param name="pid">The track's packet id.</param>
+    /// <param name="number">The track's number among those of its kind, from 1.</param>
     /// <returns>The track's index, or <c>null</c> if it isn't there.</returns>
-    internal static int? GetStreamIndex(BlurayDiscInfo disc, IEnumerable<MediaStream> streams, MediaStreamType type, int pid)
+    internal static int? GetStreamIndex(BlurayDiscInfo disc, IEnumerable<MediaStream> streams, MediaStreamType type, int number)
     {
         var pids = disc.MediaStreams.Zip(disc.StreamPids).Where(s => s.First.Type == type).Select(s => s.Second).ToList();
         var tracks = streams.Where(s => s.Type == type && !s.IsExternal).OrderBy(s => s.Index).ToList();
-        var number = pids.IndexOf(pid);
-        return number >= 0 && pids.Count == tracks.Count ? tracks[number].Index : null;
+        var index = pids.IndexOf(disc.PlaylistPids.Where(pids.Contains).ElementAtOrDefault(number - 1));
+        return index >= 0 && pids.Count == tracks.Count ? tracks[index].Index : null;
     }
 
     // Discs know languages by the same codes as ISO 639-2/T.
@@ -440,6 +440,9 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
             var source = isMovie ? null : await GetSource(session, number, playlist).ConfigureAwait(false);
             var streams = source?.MediaStreams ?? session.MovieStreams;
+
+            // Decoys can list their tracks in another order, but the disc means the movie's.
+            var tracks = isMovie ? movie : playlist;
             var runTimeTicks = (isMovie ? movie : playlist).RunTimeTicks ?? 0;
 
             // Title 0 is the menu. Anything else plays by itself, unless the disc shows graphics over it.
@@ -458,8 +461,8 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 RunTimeTicks = runTimeTicks,
                 StartPositionTicks = position.Ticks,
                 LoopPositionTicks = isMovie ? null : runTimeTicks - BlurayMenuLoop.GetLength(playlist)?.Ticks,
-                AudioStreamIndex = GetStreamIndex(isMovie ? movie : playlist, streams, MediaStreamType.Audio, audio),
-                SubtitleStreamIndex = subtitles == SubtitlesOff ? -1 : GetStreamIndex(isMovie ? movie : playlist, streams, MediaStreamType.Subtitle, subtitles),
+                AudioStreamIndex = GetStreamIndex(tracks, streams, MediaStreamType.Audio, audio),
+                SubtitleStreamIndex = subtitles == SubtitlesOff ? -1 : GetStreamIndex(tracks, streams, MediaStreamType.Subtitle, subtitles),
                 IsTitle = isTitle
             });
             session.ShowPlaylist(version, source, update, isTitle, isDecoy);

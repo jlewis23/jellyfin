@@ -24,8 +24,9 @@ namespace Jellyfin.BlurayMenu;
 /// <item><c>S</c>: the graphics' width and height, two bytes each. They start out transparent.</item>
 /// <item><c>O</c>: the left and top edge of a changed area, two bytes each, and its picture as PNG.</item>
 /// <item><c>P</c>: a playlist started. Its number and title, four bytes each, its position in milliseconds in four
-/// bytes, a byte that says whether the menu shows graphics over it, and the packet ids of the sound and subtitles that
-/// the disc chose, two bytes each. They are zero if there are none, and 0xFFFF for subtitles that are off.</item>
+/// bytes, a byte that says whether the menu shows graphics over it, and the numbers of the sound and subtitles that the
+/// disc chose, two bytes each. They count from 1, in the order of the playlist, and are 0xFFFF for subtitles that are
+/// off.</item>
 /// <item><c>E</c>: the disc can't go on, with the reason as text.</item>
 /// </list>
 /// All numbers are little-endian.
@@ -82,7 +83,6 @@ internal sealed unsafe class MenuHost : IDisposable
     private uint? _playlist;
     private TimeSpan? _newPlaylistTime;
 
-    // These count from 1, in the order of the playlist.
     private uint _audioStream;
     private uint _subtitleStream;
     private bool _hasSubtitles;
@@ -383,35 +383,10 @@ internal sealed unsafe class MenuHost : IDisposable
             message[12] = _planes[0]?.HasVisiblePixels() == true || _planes[1]?.HasVisiblePixels() == true ? (byte)1 : (byte)0;
         }
 
-        var (audio, subtitles) = GetChosenTracks(playlist);
-        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(13), audio);
-        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(15), subtitles);
+        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(13), (ushort)_audioStream);
+        BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(15), _hasSubtitles ? (ushort)_subtitleStream : SubtitlesOff);
         Send('P', message);
     }
-
-    private (ushort Audio, ushort Subtitles) GetChosenTracks(uint playlist)
-    {
-        var info = LibBluray.GetPlaylistInfo(_bd, playlist, 0);
-        if (info is null)
-        {
-            return default;
-        }
-
-        ushort audio = 0;
-        ushort subtitles = 0;
-        if (info->ClipCount > 0)
-        {
-            var clip = info->Clips[0];
-            audio = GetPid(clip.AudioStreams, clip.AudioStreamCount, _audioStream);
-            subtitles = _hasSubtitles ? GetPid(clip.SubtitleStreams, clip.SubtitleStreamCount, _subtitleStream) : SubtitlesOff;
-        }
-
-        LibBluray.FreeTitleInfo(info);
-        return (audio, subtitles);
-    }
-
-    private static ushort GetPid(StreamInfo* streams, int count, uint number)
-        => number >= 1 && number <= count ? streams[number - 1].Pid : (ushort)0;
 
     private void SendOverlay()
     {

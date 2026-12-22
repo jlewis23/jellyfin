@@ -23,6 +23,12 @@ public class BlurayDiscInfo
     public IReadOnlyList<int> StreamPids { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets the packet ids in the order of the playlist, which is how discs number their streams.
+    /// </summary>
+    /// <value>The packet ids in the order of the playlist.</value>
+    public IReadOnlyList<int> PlaylistPids { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the run time ticks.
     /// </summary>
     /// <value>The run time ticks.</value>

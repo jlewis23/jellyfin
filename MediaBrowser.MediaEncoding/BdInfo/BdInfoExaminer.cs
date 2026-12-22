@@ -151,6 +151,7 @@ public class BdInfoExaminer : IBlurayExaminer
 
         outputStream.MediaStreams = mediaStreams.ToArray();
         outputStream.StreamPids = streamPids;
+        outputStream.PlaylistPids = playlist.PlaylistStreams.Keys.Select(pid => (int)pid).ToList();
 
         outputStream.PlaylistName = playlist.Name;
 

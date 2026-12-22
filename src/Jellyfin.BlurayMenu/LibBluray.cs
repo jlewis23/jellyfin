@@ -140,48 +140,6 @@ internal static unsafe partial class LibBluray
         public uint Index;
         public uint Playlist;
         public ulong Duration;
-        public uint ClipCount;
-        public byte AngleCount;
-        public uint ChapterCount;
-        public uint MarkCount;
-        public ClipInfo* Clips;
-    }
-
-    /// <summary>The start of BLURAY_CLIP_INFO.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct ClipInfo
-    {
-        public uint PacketCount;
-        public byte StillMode;
-        public ushort StillTime;
-        public byte VideoStreamCount;
-        public byte AudioStreamCount;
-        public byte SubtitleStreamCount;
-        public byte MenuStreamCount;
-        public byte SecondaryAudioStreamCount;
-        public byte SecondaryVideoStreamCount;
-        public byte DolbyVisionStreamCount;
-        public StreamInfo* VideoStreams;
-        public StreamInfo* AudioStreams;
-        public StreamInfo* SubtitleStreams;
-    }
-
-    /// <summary>BLURAY_STREAM_INFO.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct StreamInfo
-    {
-        public byte CodingType;
-        public byte Format;
-        public byte Rate;
-        public byte CharacterCode;
-        public fixed byte Language[4];
-        public ushort Pid;
-        public byte Aspect;
-        public byte SubpathId;
-        public byte DynamicRangeType;
-        public byte ColorSpace;
-        public byte CopyRestrictionFlag;
-        public byte HdrPlusFlag;
     }
 
     [StructLayout(LayoutKind.Sequential)]
