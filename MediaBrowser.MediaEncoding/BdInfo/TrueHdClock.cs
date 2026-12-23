@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 
@@ -38,17 +39,26 @@ internal readonly record struct TrueHdClock(ushort Start, ushort End, int UnitLe
     /// <returns>The clock, or <c>null</c> if the clip has no readable TrueHD audio.</returns>
     public static TrueHdClock? Read(Stream clip, int pid)
     {
-        var head = ReadAudio(clip, 0, pid);
-        if (!TryReadUnits(head, out var start, out _, out var unitLength))
+        var buffer = ArrayPool<byte>.Shared.Rent(ReadSize);
+        try
         {
-            return null;
-        }
+            if (!TryReadUnits(ReadAudio(clip, 0, pid, buffer), out var start, out var last, out var unitLength))
+            {
+                return null;
+            }
 
-        var tailStart = Math.Max(0, clip.Length - ReadSize) / PacketSize * PacketSize;
-        var tail = tailStart == 0 ? head : ReadAudio(clip, tailStart, pid);
-        return TryReadUnits(tail, out _, out var last, out _)
-            ? new TrueHdClock(start, (ushort)(last + unitLength), unitLength)
-            : null;
+            var tailStart = Math.Max(0, clip.Length - ReadSize) / PacketSize * PacketSize;
+            if (tailStart > 0 && !TryReadUnits(ReadAudio(clip, tailStart, pid, buffer), out _, out last, out _))
+            {
+                return null;
+            }
+
+            return new TrueHdClock(start, (ushort)(last + unitLength), unitLength);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>
@@ -63,15 +73,16 @@ internal readonly record struct TrueHdClock(ushort Start, ushort End, int UnitLe
         return next.UnitLength == UnitLength && gap >= -UnitLength && gap <= MaxMissingUnits * UnitLength;
     }
 
-    private static ReadOnlySpan<byte> ReadAudio(Stream clip, long position, int pid)
+    // Returns the audio at the start of the buffer, where there is always room for it: it comes from the packets read so far.
+    private static ReadOnlySpan<byte> ReadAudio(Stream clip, long position, int pid, byte[] buffer)
     {
-        var buffer = new byte[Math.Min(ReadSize, clip.Length - position) / PacketSize * PacketSize];
+        var size = (int)(Math.Min(ReadSize, clip.Length - position) / PacketSize * PacketSize);
         clip.Position = position;
-        clip.ReadExactly(buffer);
+        clip.ReadExactly(buffer, 0, size);
 
-        var audio = new MemoryStream();
+        var length = 0;
         var isTrueHd = false;
-        for (var i = 0; i < buffer.Length; i += PacketSize)
+        for (var i = 0; i < size; i += PacketSize)
         {
             var packet = buffer.AsSpan(i + 4, PacketSize - 4);
             if (packet[0] != 0x47 || (BinaryPrimitives.ReadUInt16BigEndian(packet[1..]) & 0x1FFF) != pid)
@@ -96,11 +107,12 @@ internal readonly record struct TrueHdClock(ushort Start, ushort End, int UnitLe
 
             if (isTrueHd)
             {
-                audio.Write(payload);
+                payload.CopyTo(buffer.AsSpan(length));
+                length += payload.Length;
             }
         }
 
-        return audio.GetBuffer().AsSpan(0, (int)audio.Length);
+        return buffer.AsSpan(0, length);
     }
 
     // The extension is the last of a packetized elementary stream header's optional fields.

@@ -429,7 +429,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
         int subtitles = BinaryPrimitives.ReadUInt16LittleEndian(message.Span[15..]);
         try
         {
-            var playlist = _blurayExaminer.GetPlaylistInfo(session.Path, number);
+            var playlist = session.Playlists.GetOrAdd(number, n => _blurayExaminer.GetPlaylistInfo(session.Path, n));
             var movie = await session.Movie.ConfigureAwait(false);
             var isMovie = IsMovie(playlist, movie);
             var isDecoy = isMovie && !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase);

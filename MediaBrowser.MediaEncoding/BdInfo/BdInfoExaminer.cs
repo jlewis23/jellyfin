@@ -44,7 +44,7 @@ public class BdInfoExaminer : IBlurayExaminer
         // directly, the way VLC's libbluray does, instead of mounting or extracting it.
         if (File.Exists(path))
         {
-            return GetImageInfo(path, BlurayPlaylistSelector.Select);
+            return GetImageInfo(path, disc => BlurayPlaylistSelector.Select(ReadPlaylists(disc, disc.PlaylistFiles.Values)));
         }
 
         var bdrom = new BDROM(BdInfoDirectoryInfo.FromFileSystemPath(_fileSystem, path));
@@ -60,18 +60,47 @@ public class BdInfoExaminer : IBlurayExaminer
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var name = string.Create(CultureInfo.InvariantCulture, $"{playlist:D5}.MPLS");
-        var info = GetImageInfo(path, playlists => playlists.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
+        var info = GetImageInfo(path, disc => ReadPlaylists(disc, disc.PlaylistFiles.Values.Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault());
         BlurayMenuLoop.Shorten(info);
         return info;
     }
 
-    private BlurayDiscInfo GetImageInfo(string path, Func<IEnumerable<TSPlaylistFile>, TSPlaylistFile?> selectPlaylist)
+    /// <summary>
+    /// Reads playlists of a disc image, and what they need to know about their clips.
+    /// </summary>
+    /// <remarks>
+    /// Scanning the whole disc would also look into every clip for details of its tracks. That takes gigabytes of
+    /// memory, and ffprobe finds the same details when it opens the image.
+    /// </remarks>
+    /// <param name="disc">The disc.</param>
+    /// <param name="playlists">The playlists to read.</param>
+    /// <returns>The playlists.</returns>
+    internal static List<TSPlaylistFile> ReadPlaylists(BDROM disc, IEnumerable<TSPlaylistFile> playlists)
+    {
+        var read = playlists.ToList();
+        var clips = new HashSet<TSStreamClipFile>();
+        foreach (var playlist in read)
+        {
+            playlist.Scan(disc.StreamFiles, disc.StreamClipFiles);
+            foreach (var clip in playlist.StreamClips)
+            {
+                if (clips.Add(clip.StreamClipFile))
+                {
+                    clip.StreamClipFile.Scan();
+                }
+            }
+
+            playlist.Initialize();
+        }
+
+        return read;
+    }
+
+    private BlurayDiscInfo GetImageInfo(string path, Func<BDROM, TSPlaylistFile?> getPlaylist)
     {
         using var image = new PositionTrackingStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));
         using var reader = new UdfReader(image);
-        var bdrom = new BDROM(new BdInfoUdfDirectoryInfo(reader, path, string.Empty));
-        bdrom.Scan();
-        var playlist = selectPlaylist(bdrom.PlaylistFiles.Values);
+        var playlist = getPlaylist(new BDROM(new BdInfoUdfDirectoryInfo(reader, path, string.Empty)));
         var info = BuildDiscInfo(playlist, true);
         if (playlist is not null)
         {

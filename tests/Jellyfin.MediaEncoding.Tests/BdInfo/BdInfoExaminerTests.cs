@@ -1,0 +1,167 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using System.Linq;
+using System.Text;
+using BDInfo;
+using BDInfo.IO;
+using MediaBrowser.MediaEncoding.BdInfo;
+using Xunit;
+
+namespace Jellyfin.MediaEncoding.Tests.BdInfo
+{
+    public class BdInfoExaminerTests
+    {
+        private const byte Video = 0x1B; // H.264
+        private const byte Audio = 0x81; // AC-3
+
+        [Fact]
+        public void ReadPlaylists_OnlyOpensWhatTheyNeed()
+        {
+            var root = new Folder("DISC", null);
+            var disc = root.Add("BDMV");
+            var playlists = disc.Add("PLAYLIST");
+            var clips = disc.Add("CLIPINF");
+            var streams = disc.Add("STREAM");
+            playlists.Files =
+            [
+                new DiscFile("00001.mpls", CreatePlaylist(("00010", 10), ("00020", 600))),
+                new DiscFile("00002.mpls", null)
+            ];
+            clips.Files =
+            [
+                new DiscFile("00010.clpi", CreateClipInfo((0x1011, Video), (0x1100, Audio))),
+                new DiscFile("00020.clpi", CreateClipInfo((0x1011, Video), (0x1100, Audio), (0x1101, Audio))),
+                new DiscFile("00030.clpi", null)
+            ];
+
+            // Opening one of these, which hold the video, would throw.
+            streams.Files = [new DiscFile("00010.m2ts", null), new DiscFile("00020.m2ts", null), new DiscFile("00030.m2ts", null)];
+
+            var bdrom = new BDROM(root);
+            var playlist = Assert.Single(BdInfoExaminer.ReadPlaylists(bdrom, bdrom.PlaylistFiles.Values.Where(p => p.Name == "00001.MPLS")));
+
+            Assert.Equal(610, playlist.TotalLength);
+            Assert.Equal(["00010.M2TS", "00020.M2TS"], playlist.StreamClips.Select(c => c.Name));
+            Assert.Equal([0x1011, 0x1100, 0x1101], playlist.SortedStreams.Select(s => (int)s.PID).Order());
+        }
+
+        private static byte[] CreatePlaylist(params (string Clip, int Seconds)[] items)
+        {
+            using var file = new MemoryStream();
+            using var writer = new BigEndianWriter(file);
+            writer.Text("MPLS0200");
+            writer.Number(0x40); // Where the items are
+            var chapters = 0x40 + 10 + (items.Length * 52);
+            writer.Number(chapters);
+            writer.Skip(0x40 - 16);
+
+            writer.Number(chapters - 0x40 - 4);
+            writer.Skip(2);
+            writer.Short(items.Length);
+            writer.Skip(2);
+            foreach (var (clip, seconds) in items)
+            {
+                writer.Short(50); // Length of the rest of the item
+                writer.Text(clip + "M2TS");
+                writer.Skip(3);
+                writer.Number(0);
+                writer.Number(seconds * 45_000);
+                writer.Skip(12);
+                writer.Short(14); // Length of the track list, which is empty
+                writer.Skip(14);
+                writer.Skip(2);
+            }
+
+            writer.Skip(6); // No chapters
+            return file.ToArray();
+        }
+
+        private static byte[] CreateClipInfo(params (int Pid, byte Type)[] tracks)
+        {
+            using var file = new MemoryStream();
+            using var writer = new BigEndianWriter(file);
+            writer.Text("HDMV0200");
+            writer.Skip(4);
+            writer.Number(0x28); // Where the tracks are
+            writer.Skip(0x28 - 16);
+
+            writer.Number(10 + (tracks.Length * 8));
+            writer.Skip(8);
+            writer.Bytes((byte)tracks.Length, 0);
+            foreach (var (pid, type) in tracks)
+            {
+                writer.Short(pid);
+                writer.Bytes(5, type, 0x31, (byte)'e', (byte)'n', (byte)'g');
+            }
+
+            return file.ToArray();
+        }
+
+        private sealed class BigEndianWriter(Stream stream) : IDisposable
+        {
+            public void Text(string text) => stream.Write(Encoding.ASCII.GetBytes(text));
+
+            public void Bytes(params byte[] bytes) => stream.Write(bytes);
+
+            public void Skip(int count) => stream.Write(new byte[count]);
+
+            public void Number(int value)
+            {
+                var bytes = new byte[4];
+                BinaryPrimitives.WriteInt32BigEndian(bytes, value);
+                stream.Write(bytes);
+            }
+
+            public void Short(int value) => Bytes((byte)(value >> 8), (byte)value);
+
+            public void Dispose() => stream.Dispose();
+        }
+
+        private sealed class Folder(string name, Folder? parent) : IDirectoryInfo
+        {
+            private Folder[] _folders = [];
+
+            public string Name => name;
+
+            public string FullName => name;
+
+            public IDirectoryInfo? Parent => parent;
+
+            public IFileInfo[] Files { get; set; } = [];
+
+            public Folder Add(string folderName)
+            {
+                var folder = new Folder(folderName, this);
+                _folders = [.. _folders, folder];
+                return folder;
+            }
+
+            public IFileInfo[] GetFiles() => Files;
+
+            public IFileInfo[] GetFiles(string searchPattern)
+                => Files.Where(f => f.Extension == searchPattern.TrimStart('*')).ToArray();
+
+            public IFileInfo[] GetFiles(string searchPattern, SearchOption searchOption) => GetFiles(searchPattern);
+
+            public IDirectoryInfo[] GetDirectories() => _folders;
+        }
+
+        private sealed class DiscFile(string name, byte[]? contents) : IFileInfo
+        {
+            public string Name => name;
+
+            public string FullName => name;
+
+            public string Extension => Path.GetExtension(name);
+
+            public long Length => contents?.Length ?? 0;
+
+            public bool IsDir => false;
+
+            public Stream OpenRead() => contents is null ? throw new InvalidOperationException(name) : new MemoryStream(contents);
+
+            public StreamReader OpenText() => new(OpenRead());
+        }
+    }
+}

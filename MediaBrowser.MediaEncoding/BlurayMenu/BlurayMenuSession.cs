@@ -90,6 +90,11 @@ internal sealed class BlurayMenuSession : IDisposable
     public IReadOnlyList<MediaStream> MovieStreams { get; }
 
     /// <summary>
+    /// Gets the playlists that were shown, so that the menu doesn't read the disc each time it goes back to one.
+    /// </summary>
+    public ConcurrentDictionary<int, BlurayDiscInfo> Playlists { get; } = new();
+
+    /// <summary>
     /// Gets the media sources of the playlists that were shown.
     /// </summary>
     public ConcurrentDictionary<int, MediaSourceInfo> Sources { get; } = new();
