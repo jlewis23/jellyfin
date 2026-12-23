@@ -177,7 +177,8 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         var settings = DiscPlayerSettings.Create(
             language,
             video,
-            _userManager.GetUserById(userId),
+            userId,
+            _userManager,
             _configurationManager.Configuration,
             _localizationManager);
         var id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);

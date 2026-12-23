@@ -1,7 +1,8 @@
 using System;
 using System.Linq;
-using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Extensions;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
 
@@ -49,17 +50,20 @@ internal sealed class DiscPlayerSettings
     /// </summary>
     /// <param name="language">The language that the viewer's app is in, or <c>null</c> if it didn't say.</param>
     /// <param name="video">The disc.</param>
-    /// <param name="user">The viewer.</param>
+    /// <param name="userId">The viewer's id, which is empty for API keys.</param>
+    /// <param name="userManager">The user manager.</param>
     /// <param name="configuration">The server's configuration.</param>
     /// <param name="localizationManager">The localization manager.</param>
     /// <returns>The settings.</returns>
     public static DiscPlayerSettings Create(
         string? language,
         Video video,
-        User? user,
+        Guid userId,
+        IUserManager userManager,
         ServerConfiguration configuration,
         ILocalizationManager localizationManager)
     {
+        var user = userId.IsEmpty() ? null : userManager.GetUserById(userId);
         var audioPreference = user?.AudioLanguagePreference;
         if (string.Equals(audioPreference, "OriginalLanguage", StringComparison.OrdinalIgnoreCase))
         {

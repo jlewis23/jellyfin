@@ -107,7 +107,8 @@ public class DvdMenuManager : IDvdMenuManager
                 DiscPlayerSettings.Create(
                     language,
                     video,
-                    _userManager.GetUserById(userId),
+                    userId,
+                    _userManager,
                     _configurationManager.Configuration,
                     _localizationManager))
         };

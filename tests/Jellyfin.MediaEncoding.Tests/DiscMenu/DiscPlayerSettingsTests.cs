@@ -1,7 +1,8 @@
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.MediaEncoding.DiscMenu;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
@@ -58,6 +59,18 @@ public class DiscPlayerSettingsTests
     public void Create_RegionalLanguage_FindsWhatDiscsKnow(string language, string twoLetterCode, string threeLetterCode)
         => Assert.Equal(new DiscLanguage(twoLetterCode, threeLetterCode), Create(language, null, null).MenuLanguage);
 
+    [Fact]
+    public void Create_ApiKey_HasNoUserToLookUp()
+        => Assert.Equal(
+            (_german, _german, _german),
+            GetLanguages(DiscPlayerSettings.Create(
+                "de",
+                new Video(),
+                Guid.Empty,
+                new Mock<IUserManager>(MockBehavior.Strict).Object,
+                new ServerConfiguration(),
+                CreateLocalizationManager())));
+
     [Theory]
     [InlineData("US", 1, 'A')]
     [InlineData("jp", 2, 'A')]
@@ -82,16 +95,24 @@ public class DiscPlayerSettingsTests
 
     private static DiscPlayerSettings Create(string? language, string? audio, string? subtitles, ServerConfiguration? configuration = null, string? originalLanguage = null)
     {
-        var localization = new Mock<ILocalizationManager>();
-        localization.Setup(l => l.FindLanguageInfo(It.IsAny<string>())).Returns((string code) => _cultures.FirstOrDefault(
-            c => code == c.TwoLetterISOLanguageName || c.ThreeLetterISOLanguageNames.Contains(code)));
         var user = new User("viewer", "provider", "provider") { AudioLanguagePreference = audio, SubtitleLanguagePreference = subtitles };
+        var userManager = new Mock<IUserManager>();
+        userManager.Setup(u => u.GetUserById(user.Id)).Returns(user);
 
         return DiscPlayerSettings.Create(
             language,
             new Video { OriginalLanguage = originalLanguage },
-            user,
+            user.Id,
+            userManager.Object,
             configuration ?? new ServerConfiguration { MetadataCountryCode = string.Empty, PreferredMetadataLanguage = string.Empty },
-            localization.Object);
+            CreateLocalizationManager());
+    }
+
+    private static ILocalizationManager CreateLocalizationManager()
+    {
+        var localization = new Mock<ILocalizationManager>();
+        localization.Setup(l => l.FindLanguageInfo(It.IsAny<string>())).Returns((string code) => _cultures.FirstOrDefault(
+            c => code == c.TwoLetterISOLanguageName || c.ThreeLetterISOLanguageNames.Contains(code)));
+        return localization.Object;
     }
 }
