@@ -64,7 +64,7 @@ public interface IBlurayMenuManager
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
-    /// <param name="number">The title's number. Does nothing if the menu has gone on from there already.</param>
+    /// <param name="number">The title's number, so that a request that arrives twice counts once.</param>
     /// <returns>Whether there was such a session.</returns>
     bool EndTitle(string sessionId, Guid userId, int? number);
 
@@ -73,7 +73,7 @@ public interface IBlurayMenuManager
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
-    /// <param name="number">The title's number. Does nothing if the menu has gone on from there already.</param>
+    /// <param name="number">The title's number, so that a request that arrives twice counts once.</param>
     /// <param name="position">Where the viewer left the title, for menus that can resume it.</param>
     /// <returns>Whether there was such a session.</returns>
     bool CallMenu(string sessionId, Guid userId, int? number, TimeSpan? position);

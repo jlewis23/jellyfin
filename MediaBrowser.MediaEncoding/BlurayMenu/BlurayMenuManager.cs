@@ -244,13 +244,14 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     /// <inheritdoc />
     public bool EndTitle(string sessionId, Guid userId, int? number)
-        => HasGoneOn(sessionId, userId, number) || Send(sessionId, userId, "end");
+        => Leave(sessionId, userId, number, "end");
 
     /// <inheritdoc />
     public bool CallMenu(string sessionId, Guid userId, int? number, TimeSpan? position)
-        => HasGoneOn(sessionId, userId, number) || Send(
+        => Leave(
             sessionId,
             userId,
+            number,
             position >= TimeSpan.Zero && GetSession(sessionId, userId) is { IsDecoy: false }
                 ? string.Create(CultureInfo.InvariantCulture, $"menu {(long)position.Value.TotalMilliseconds}")
                 : "menu");
@@ -398,9 +399,16 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private BlurayMenuSession? GetSession(string sessionId, Guid userId)
         => _sessions.TryGetValue(sessionId, out var session) && session.UserId.Equals(userId) ? session : null;
 
-    // An app that got no answer asks again.
-    private bool HasGoneOn(string sessionId, Guid userId, int? number)
-        => GetSession(sessionId, userId) is { } session && session.HasGoneOnFrom(number);
+    private bool Leave(string sessionId, Guid userId, int? number, string command)
+    {
+        if (GetSession(sessionId, userId) is not { } session)
+        {
+            return false;
+        }
+
+        session.Leave(number, command);
+        return true;
+    }
 
     private bool Send(string sessionId, Guid userId, string command)
     {

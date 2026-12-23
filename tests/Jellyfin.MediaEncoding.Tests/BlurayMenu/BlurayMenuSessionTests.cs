@@ -46,17 +46,34 @@ public class BlurayMenuSessionTests
     }
 
     [Fact]
-    public void HasGoneOnFrom_OnlyIfAnotherPlaylistCameAfterIt()
+    public void Leave_AskedAgain_CountsOnce()
     {
-        var session = CreateSession(Guid.NewGuid());
+        using var input = new MemoryStream();
+        var session = CreateSession(Guid.NewGuid(), input);
         var first = session.StartPlaylist();
-        Assert.False(session.HasGoneOnFrom(first));
 
+        // An app that got no answer may ask again before the next playlist starts, or after.
+        session.Leave(first, "end");
+        session.Leave(first, "end");
         var second = session.StartPlaylist();
+        session.Leave(first, "end");
+        session.Leave(second, "menu");
+        session.Leave(second, "menu");
 
-        Assert.True(session.HasGoneOnFrom(first));
-        Assert.False(session.HasGoneOnFrom(second));
-        Assert.False(session.HasGoneOnFrom(null));
+        Assert.Equal("end\nmenu\n", Encoding.ASCII.GetString(input.ToArray()));
+    }
+
+    [Fact]
+    public void Leave_AppDoesNotSayFromWhere_LeavesWhatIsShowing()
+    {
+        using var input = new MemoryStream();
+        var session = CreateSession(Guid.NewGuid(), input);
+        session.StartPlaylist();
+        session.Leave(null, "end");
+        session.StartPlaylist();
+        session.Leave(null, "end");
+
+        Assert.Equal("end\nend\n", Encoding.ASCII.GetString(input.ToArray()));
     }
 
     [Fact]
@@ -78,10 +95,11 @@ public class BlurayMenuSessionTests
     /// Creates a session whose process does nothing.
     /// </summary>
     /// <param name="userId">The viewer.</param>
+    /// <param name="input">Where the process's commands go.</param>
     /// <returns>The session.</returns>
-    internal static BlurayMenuSession CreateSession(Guid userId)
+    internal static BlurayMenuSession CreateSession(Guid userId, Stream? input = null)
     {
-        var process = new AppContainerProcess(new SafeFileHandle(), new SafeFileHandle(), Stream.Null, Stream.Null, Stream.Null);
+        var process = new AppContainerProcess(new SafeFileHandle(), new SafeFileHandle(), input ?? Stream.Null, Stream.Null, Stream.Null);
         return new BlurayMenuSession("id", userId, Guid.Empty, string.Empty, string.Empty, process, Task.FromResult(new BlurayDiscInfo()), []);
     }
 

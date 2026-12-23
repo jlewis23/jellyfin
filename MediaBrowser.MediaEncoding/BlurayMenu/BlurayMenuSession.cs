@@ -34,6 +34,7 @@ internal sealed class BlurayMenuSession : IDisposable
     private DateTime? _idleSince = DateTime.UtcNow;
     private byte[]? _shown;
     private int _version;
+    private int? _leftVersion;
     private bool _isDisposed;
 
     /// <summary>
@@ -155,11 +156,24 @@ internal sealed class BlurayMenuSession : IDisposable
     public int StartPlaylist() => Interlocked.Increment(ref _version);
 
     /// <summary>
-    /// Finds out whether the menu went on from a playlist already.
+    /// Has the menu go on from a playlist, once. An app that got no answer asks again, maybe before the next playlist
+    /// has started.
     /// </summary>
     /// <param name="version">The playlist's version, or <c>null</c> for whichever is showing.</param>
-    /// <returns><c>true</c> if another playlist came after it.</returns>
-    public bool HasGoneOnFrom(int? version) => version.HasValue && version != Volatile.Read(ref _version);
+    /// <param name="command">The command that makes the menu go on.</param>
+    public void Leave(int? version, string command)
+    {
+        lock (_lock)
+        {
+            if (version.HasValue && (version != _version || version == _leftVersion))
+            {
+                return;
+            }
+
+            _leftVersion = _version;
+            Send(command);
+        }
+    }
 
     /// <summary>
     /// Has the app show a playlist, unless the menu went on to yet another one meanwhile.
