@@ -36,8 +36,8 @@ namespace MediaBrowser.MediaEncoding.BlurayMenu;
 /// needs in <c>bin</c>, and its Java part in <c>java</c>. The menus are programs from the disc, so they run in a
 /// Windows app container, without network access or access to other files. Other systems aren't supported yet.
 /// <para>
-/// This needs more testing. So far it has only run the Java menus of two discs. Simple menus, which don't use Java,
-/// haven't been tried at all, and neither has running the server as a Windows service.
+/// This needs more testing. So far it has only run the Java menus of three discs. Simple menus, which don't use Java,
+/// haven't been tried at all, and neither have discs without a menu or running the server as a Windows service.
 /// </para>
 /// </remarks>
 public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable

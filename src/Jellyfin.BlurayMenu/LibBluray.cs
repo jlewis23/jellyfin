@@ -56,6 +56,11 @@ internal static unsafe partial class LibBluray
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int OpenStream(nint bd, nint handle, delegate* unmanaged[Cdecl]<nint, byte*, int, int, int> readBlocks);
 
+    [LibraryImport(Library, EntryPoint = "bd_get_disc_info")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial DiscInfo* GetDiscInfo(nint bd);
+
     [LibraryImport(Library, EntryPoint = "bd_set_player_setting")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -131,6 +136,19 @@ internal static unsafe partial class LibBluray
     {
         public uint Type;
         public uint Value;
+    }
+
+    /// <summary>The start of BLURAY_DISC_INFO; the rest isn't needed.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DiscInfo
+    {
+        public byte IsBluray;
+        public nint Name;
+        public nint VolumeId;
+        public fixed byte Id[20];
+        public byte HasNoMenuSupport;
+        public byte HasFirstPlay;
+        public byte HasTopMenu;
     }
 
     /// <summary>The start of BLURAY_TITLE_INFO; the rest isn't needed.</summary>

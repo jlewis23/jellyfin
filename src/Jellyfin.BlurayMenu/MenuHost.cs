@@ -83,6 +83,7 @@ internal sealed unsafe class MenuHost : IDisposable
     private Area _changedArea;
     private TimeSpan _lastOverlayTime;
 
+    private bool _hasMenu;
     private bool _isOpening = true;
     private bool _isMenuCalled;
     private TimeSpan _openingTime;
@@ -145,6 +146,8 @@ internal sealed unsafe class MenuHost : IDisposable
         {
             return Fail("The disc can't be read.");
         }
+
+        _hasMenu = LibBluray.GetDiscInfo(_bd)->HasTopMenu != 0;
 
         // Java menus draw pixels, simple ones pictures with a palette.
         LibBluray.RegisterArgbOverlayProc(_bd, 0, &OnArgbOverlay, 0);
@@ -412,9 +415,14 @@ internal sealed unsafe class MenuHost : IDisposable
     private void CallMenu()
     {
         _isMenuCalled = true;
-        _isOpening = LibBluray.MenuCall(_bd, -1) != 0;
+        _isOpening = _hasMenu && LibBluray.MenuCall(_bd, -1) != 0;
         _openingTime = _clock.Elapsed;
         _skippedPlaylists.Clear();
+        if (!_isOpening)
+        {
+            // Without a menu the disc plays on, which the app needs to hear after leaving a title.
+            _newPlaylistTime = _clock.Elapsed;
+        }
     }
 
     private bool HasGraphics()
