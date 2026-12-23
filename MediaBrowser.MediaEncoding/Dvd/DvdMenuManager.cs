@@ -213,6 +213,36 @@ public class DvdMenuManager : IDvdMenuManager
             .DistinctBy(s => s.Id)
             .ToList();
 
+    /// <summary>
+    /// Checks whether a title is the movie, or a copy of it. Discs can list their movie more than once, for example for
+    /// each language.
+    /// </summary>
+    /// <param name="title">The title.</param>
+    /// <param name="movie">The disc's main title.</param>
+    /// <returns><c>true</c> if it plays the same video, and the movie has all of its tracks.</returns>
+    internal static bool IsMovie(DvdTitleInfo title, DvdTitleInfo movie)
+        => title.Parts.SequenceEqual(movie.Parts) && title.Tracks.All(t => movie.Tracks.Any(m => m.StreamId == t.StreamId));
+
+    /// <summary>
+    /// Finds a track that the disc chose among those that ffmpeg plays: the video comes first, followed by the tracks.
+    /// </summary>
+    /// <param name="title">The title that the disc wants to play.</param>
+    /// <param name="played">The title that is played, which is the movie for its copies.</param>
+    /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
+    /// <param name="isSubtitle">Whether to look for subtitles.</param>
+    /// <param name="number">The track's number among those of its kind, or <c>null</c> if the disc chose none.</param>
+    /// <returns>The track's index, or <c>null</c> to leave the choice to the app.</returns>
+    internal static int? GetStreamIndex(DvdTitleInfo title, DvdTitleInfo played, Version? ffmpegVersion, bool isSubtitle, int? number)
+    {
+        // A copy of the movie can have less sound to choose from, such as only one language. Players take the first then.
+        var tracks = title.Tracks.Where(t => t.IsSubtitle == isSubtitle).ToList();
+        var chosen = number is null && !isSubtitle && tracks.Count < played.Tracks.Count(t => !t.IsSubtitle)
+            ? tracks.FirstOrDefault()
+            : tracks.FirstOrDefault(t => t.Number == number);
+        var index = DvdConcatScript.GetTracks(played, ffmpegVersion).ToList().FindIndex(t => t.StreamId == chosen?.StreamId);
+        return index >= 0 ? index + 1 : null;
+    }
+
     private static FileStream OpenImage(string path)
         => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
 
@@ -375,9 +405,10 @@ public class DvdMenuManager : IDvdMenuManager
         }
 
         // The main title is what the item itself plays, so its progress and chapters keep working.
-        var source = title.TitleNumber == main?.TitleNumber && title.ProgramChainNumber is null
-            ? null
-            : await GetTitleSource(session, title, cancellationToken).ConfigureAwait(false);
+        var isMovie = main is not null && IsMovie(title, main);
+        var source = isMovie ? null : await GetTitleSource(session, title, cancellationToken).ConfigureAwait(false);
+        var played = isMovie ? main! : title;
+        var version = _mediaEncoder.EncoderVersion;
         session.Shown = stop;
         session.Screen = null;
         session.ScreenId = null;
@@ -391,24 +422,9 @@ public class DvdMenuManager : IDvdMenuManager
             RunTimeTicks = title.Duration.Ticks,
             StartPositionTicks = (stop.ResumePosition ?? title.GetCellStart(stop.ProgramChainNumber, stop.CellNumber)).Ticks,
             MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture),
-            AudioStreamIndex = GetStreamIndex(title, false, session.Player.AudioTrack),
-            SubtitleStreamIndex = session.Player.SubtitleTrack is -1 ? -1 : GetStreamIndex(title, true, session.Player.SubtitleTrack)
+            AudioStreamIndex = GetStreamIndex(title, played, version, false, session.Player.AudioTrack),
+            SubtitleStreamIndex = session.Player.SubtitleTrack is -1 ? -1 : GetStreamIndex(title, played, version, true, session.Player.SubtitleTrack)
         };
-    }
-
-    // Titles play with their video first, followed by their tracks.
-    private int? GetStreamIndex(DvdTitleInfo title, bool isSubtitle, int? number)
-    {
-        var tracks = DvdConcatScript.GetTracks(title, _mediaEncoder.EncoderVersion);
-        for (var i = 0; i < tracks.Count; i++)
-        {
-            if (tracks[i].IsSubtitle == isSubtitle && tracks[i].Number == number)
-            {
-                return i + 1;
-            }
-        }
-
-        return null;
     }
 
     private async Task<MediaSourceInfo> GetTitleSource(DvdMenuSession session, DvdTitleInfo title, CancellationToken cancellationToken)

@@ -30,6 +30,9 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         /// <summary>Gets or sets a value indicating whether title VOB sectors start with an MPEG pack header.</summary>
         public bool WritePackHeaders { get; set; } = true;
 
+        /// <summary>Gets or sets the command that runs when the disc is inserted, or 0 for none.</summary>
+        public ulong FirstPlayCommand { get; set; }
+
         public DvdImageBuilder AddTitle(int titleSet, int titleSetTitle)
         {
             _titles.Add((titleSet, titleSetTitle));
@@ -74,6 +77,16 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Encoding.ASCII.GetBytes("DVDVIDEO-VMG").CopyTo(image, ifo);
             Put32(image, ifo + 0x1C, 1); // last sector of the IFO
             Put32(image, ifo + 0xC4, 1); // title table at sector 1
+
+            if (FirstPlayCommand != 0)
+            {
+                const int ProgramChain = 0x400;
+                const int CommandTable = 0xEC;
+                Put32(image, ifo + 0x84, ProgramChain);
+                Put16(image, ifo + ProgramChain + 0xE4, CommandTable);
+                Put16(image, ifo + ProgramChain + CommandTable, 1); // one command before the chain, which has no cells
+                BinaryPrimitives.WriteUInt64BigEndian(image.AsSpan(ifo + ProgramChain + CommandTable + 8), FirstPlayCommand);
+            }
 
             var table = ifo + SectorSize;
             Put16(image, table, _titles.Count);
