@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -52,8 +53,14 @@ internal sealed unsafe class MenuHost : IDisposable
     // Right after a playlist starts, a menu has yet to jump to its position and draw over it.
     private static readonly TimeSpan _playlistDelay = TimeSpan.FromMilliseconds(300);
 
-    // Discs without a menu to call carry on with what they play first.
+    // Discs that play nothing new for this long carry on with what they show.
     private static readonly TimeSpan _maxOpeningTime = TimeSpan.FromSeconds(10);
+
+    // By now a menu shows its graphics, and what a disc shows while it loads is gone.
+    private static readonly TimeSpan _openingClipDelay = TimeSpan.FromSeconds(1);
+
+    // Anything longer than logos, warnings and trailers is what the disc is about.
+    private static readonly TimeSpan _maxOpeningClipLength = TimeSpan.FromMinutes(5);
 
     private static MenuHost _instance = null!;
 
@@ -67,6 +74,8 @@ internal sealed unsafe class MenuHost : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Lock _overlayLock = new();
     private readonly OverlayPlane?[] _planes = new OverlayPlane?[2];
+    private readonly Dictionary<uint, ulong?> _durations = [];
+    private readonly HashSet<uint> _skippedPlaylists = [];
 
     private nint _bd;
     private (int Width, int Height) _sentSize;
@@ -76,6 +85,7 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private bool _isOpening = true;
     private bool _isMenuCalled;
+    private TimeSpan _openingTime;
     private bool _isPaused;
     private bool _isLeavingPlaylist;
     private bool _isQuitting;
@@ -171,7 +181,7 @@ internal sealed unsafe class MenuHost : IDisposable
                 bdEvent = default;
             }
 
-            CallMenu();
+            OpenMenu();
             SendPlaylist();
             SendOverlay();
             if (!didRead)
@@ -225,7 +235,7 @@ internal sealed unsafe class MenuHost : IDisposable
                     Leave(milliseconds * (ulong)(TicksPerSecond / 1000));
                 }
 
-                _ = LibBluray.MenuCall(_bd, -1);
+                CallMenu();
                 break;
             case "end":
                 Resume();
@@ -253,20 +263,27 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private void SeekToEnd()
     {
-        if (_playlist is not { } playlist)
+        if (_playlist is { } playlist && GetDuration(playlist) is { } end)
         {
-            return;
+            Leave(end - Math.Min(end, (ulong)(TicksPerSecond / 2)));
+        }
+    }
+
+    private ulong? GetDuration(uint playlist)
+    {
+        if (!_durations.TryGetValue(playlist, out var duration))
+        {
+            var info = LibBluray.GetPlaylistInfo(_bd, playlist, 0);
+            if (info is not null)
+            {
+                duration = info->Duration;
+                LibBluray.FreeTitleInfo(info);
+            }
+
+            _durations[playlist] = duration;
         }
 
-        var info = LibBluray.GetPlaylistInfo(_bd, playlist, 0);
-        if (info is null)
-        {
-            return;
-        }
-
-        var end = info->Duration;
-        LibBluray.FreeTitleInfo(info);
-        Leave(end - Math.Min(end, (ulong)(TicksPerSecond / 2)));
+        return duration;
     }
 
     // The app has played the title up to there already, so it needn't hear of this.
@@ -297,9 +314,17 @@ internal sealed unsafe class MenuHost : IDisposable
         {
             case EventTitle:
                 _title = bdEvent.Value;
+                if (_isOpening)
+                {
+                    // What played belongs to the title before.
+                    _playlist = null;
+                    _newPlaylistTime = null;
+                }
+
                 break;
             case EventPlaylist:
                 _playlist = bdEvent.Value;
+                _openingTime = _clock.Elapsed;
                 _isLeavingPlaylist = false;
                 _newPlaylistTime = _clock.Elapsed;
                 _clockStart = null;
@@ -330,35 +355,73 @@ internal sealed unsafe class MenuHost : IDisposable
         }
     }
 
-    // Goes to the menu as soon as the disc plays something, which skips the logos and trailers before it.
-    private void CallMenu()
+    // Goes to the menu as soon as the disc plays something, which skips the logos and trailers before it. The menu is
+    // title 0, or part of a title that the disc goes to from there. Such a title can start with logos of its own.
+    private void OpenMenu()
     {
         if (!_isOpening)
         {
             return;
         }
 
-        if (_title == 0 && _playlist.HasValue)
+        if (_playlist is not { } playlist)
+        {
+            // Nothing plays yet. Slow computers can take long to start the disc's program.
+        }
+        else if (_clock.Elapsed - _openingTime > _maxOpeningTime)
+        {
+            _isOpening = false;
+            _newPlaylistTime ??= _clock.Elapsed;
+            _clockStart = null;
+        }
+        else if (_newPlaylistTime is not { } time)
+        {
+            // What plays was skipped, so wait for the next.
+        }
+        else if (_title == 0)
         {
             _isOpening = false;
         }
-        else if (_playlist.HasValue && !_isMenuCalled)
+        else if (!_isMenuCalled)
         {
-            _isMenuCalled = true;
-            if (LibBluray.MenuCall(_bd, -1) != 0)
-            {
-                // Wait for what the menu plays.
-                _playlist = null;
-                _newPlaylistTime = null;
-            }
-            else
+            CallMenu();
+        }
+        else if (!IsOpeningClip(playlist))
+        {
+            _isOpening = false;
+        }
+        else if (_clock.Elapsed - time > _openingClipDelay)
+        {
+            if (HasGraphics())
             {
                 _isOpening = false;
             }
+            else
+            {
+                _skippedPlaylists.Add(playlist);
+                _newPlaylistTime = null;
+                SeekToEnd();
+            }
         }
-        else if (_clock.Elapsed > _maxOpeningTime)
+    }
+
+    // One that comes back after it was skipped is a menu that repeats itself.
+    private bool IsOpeningClip(uint playlist)
+        => !_skippedPlaylists.Contains(playlist) && GetDuration(playlist) < _maxOpeningClipLength.TotalSeconds * TicksPerSecond;
+
+    private void CallMenu()
+    {
+        _isMenuCalled = true;
+        _isOpening = LibBluray.MenuCall(_bd, -1) != 0;
+        _openingTime = _clock.Elapsed;
+        _skippedPlaylists.Clear();
+    }
+
+    private bool HasGraphics()
+    {
+        lock (_overlayLock)
         {
-            _isOpening = false;
+            return _planes[0]?.HasVisiblePixels() == true || _planes[1]?.HasVisiblePixels() == true;
         }
     }
 
@@ -378,11 +441,7 @@ internal sealed unsafe class MenuHost : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(message, playlist);
         BinaryPrimitives.WriteUInt32LittleEndian(message.AsSpan(4), _title);
         BinaryPrimitives.WriteUInt32LittleEndian(message.AsSpan(8), (uint)(_videoStart * 1000));
-        lock (_overlayLock)
-        {
-            message[12] = _planes[0]?.HasVisiblePixels() == true || _planes[1]?.HasVisiblePixels() == true ? (byte)1 : (byte)0;
-        }
-
+        message[12] = HasGraphics() ? (byte)1 : (byte)0;
         BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(13), (ushort)_audioStream);
         BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(15), _hasSubtitles ? (ushort)_subtitleStream : SubtitlesOff);
         Send('P', message);
@@ -391,7 +450,8 @@ internal sealed unsafe class MenuHost : IDisposable
     private void SendOverlay()
     {
         var now = _clock.Elapsed;
-        if (_isOpening || now - _lastOverlayTime < _overlayInterval)
+        var isHidden = _isOpening && now - _openingTime <= _maxOpeningTime;
+        if (isHidden || now - _lastOverlayTime < _overlayInterval)
         {
             return;
         }
