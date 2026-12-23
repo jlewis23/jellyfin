@@ -30,6 +30,7 @@ internal sealed class AppContainerProcess : IDisposable
     private const uint StillActive = 259;
     private const int JobExtendedLimitInformation = 9;
     private const uint JobKillOnClose = 0x2000;
+    private const uint JobMemoryLimit = 0x200;
 
     private readonly SafeFileHandle _job;
     private readonly SafeFileHandle _process;
@@ -146,6 +147,7 @@ internal sealed class AppContainerProcess : IDisposable
     /// <param name="environment">The environment variables. The process gets no others.</param>
     /// <param name="workFolder">The working directory.</param>
     /// <param name="file">A file that the process may read.</param>
+    /// <param name="maxMemory">How much memory the process can get, in bytes.</param>
     /// <returns>The process. It ends when this is disposed, or with this process.</returns>
     [SupportedOSPlatform("windows")]
     public static AppContainerProcess Start(
@@ -154,9 +156,10 @@ internal sealed class AppContainerProcess : IDisposable
         Func<nint, nint, nint, IReadOnlyList<string>> arguments,
         IReadOnlyDictionary<string, string> environment,
         string workFolder,
-        SafeFileHandle file)
+        SafeFileHandle file,
+        long maxMemory)
     {
-        var job = CreateKillingJob();
+        var job = CreateJob(maxMemory);
         SafeFileHandle processHandle;
         using var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
         using var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
@@ -294,10 +297,10 @@ internal sealed class AppContainerProcess : IDisposable
         return new FileStream(handle, access, 1, false);
     }
 
-    private static SafeFileHandle CreateKillingJob()
+    private static SafeFileHandle CreateJob(long maxMemory)
     {
         var job = CreateJobObject(0, null);
-        var limits = new JobLimits { Flags = JobKillOnClose };
+        var limits = new JobLimits { Flags = JobKillOnClose | JobMemoryLimit, JobMemory = (nint)maxMemory };
         if (job.IsInvalid || !SetInformationJobObject(job, JobExtendedLimitInformation, ref limits, Marshal.SizeOf<JobLimits>()))
         {
             throw new Win32Exception();
@@ -424,7 +427,7 @@ internal sealed class AppContainerProcess : IDisposable
         public int ThreadId;
     }
 
-    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, of which only the flags are used.
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
     [StructLayout(LayoutKind.Sequential)]
     private struct JobLimits
     {

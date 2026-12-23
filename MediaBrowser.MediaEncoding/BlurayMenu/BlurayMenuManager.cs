@@ -50,6 +50,9 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private const int SubtitlesOff = 0xFFFF;
     private const string DefaultLanguage = "eng";
 
+    // Menus take up to half of this. The disc's program mustn't use up the server's memory.
+    private const long MaxMemory = 1L << 30;
+
     // Java's option to allow a security manager came with version 12, and version 24 no longer starts with it.
     private const int MinJavaVersion = 12;
     private const int MaxJavaVersion = 23;
@@ -379,7 +382,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
             // libbluray gets at the disc's files through Java's security manager, which newer versions leave out. It
             // only lets the menu write to this temporary folder, not to the one app containers get by default.
-            ["JAVA_TOOL_OPTIONS"] = "-XX:-UsePerfData -Djava.security.manager=allow \"-Djava.io.tmpdir=" + folder + "\""
+            ["JAVA_TOOL_OPTIONS"] = "-Xmx512m -XX:-UsePerfData -Djava.security.manager=allow \"-Djava.io.tmpdir=" + folder + "\""
         };
 
         if (hasRuntime)
@@ -409,7 +412,8 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             ],
             environment,
             folder,
-            image);
+            image,
+            MaxMemory);
     }
 
     // See MenuHost for the messages.
