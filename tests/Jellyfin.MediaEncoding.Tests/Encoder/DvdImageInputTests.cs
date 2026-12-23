@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using Jellyfin.MediaEncoding.Tests.Dvd;
 using MediaBrowser.Controller;
@@ -212,16 +213,27 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Fact]
-        public void ApplyDvdTitleInfo_AddsDurationAndChapters()
+        public void ApplyDvdTitleInfo_AddsDurationSizeAndChapters()
         {
-            var result = new InternalMediaInfoResult { Format = new MediaFormatInfo { Duration = "1715.328" } };
+            var result = new InternalMediaInfoResult { Format = new MediaFormatInfo { Duration = "1715.328", Size = "517", BitRate = "2" } };
 
             MediaEncoder.ApplyDvdTitleInfo(result, Title(TimeSpan.Zero, TimeSpan.FromSeconds(61)), true);
 
             Assert.Equal("1713.7", result.Format.Duration);
+            Assert.Equal((SectorSize.ToString(CultureInfo.InvariantCulture), "10"), (result.Format.Size, result.Format.BitRate));
             Assert.Equal(2, result.Chapters.Count);
             Assert.Equal("61", result.Chapters[1].StartTime);
             Assert.Equal("1713.7", result.Chapters[1].EndTime);
+        }
+
+        [Fact]
+        public void ApplyDiscSize_SeveralParts_AddsThemUp()
+        {
+            var result = new InternalMediaInfoResult { Format = new MediaFormatInfo { Size = "517", BitRate = "2" } };
+
+            MediaEncoder.ApplyDiscSize(result, [(1000, TimeSpan.FromSeconds(1)), (5000, TimeSpan.FromSeconds(3))]);
+
+            Assert.Equal(("6000", "12000"), (result.Format.Size, result.Format.BitRate));
         }
 
         [Fact]

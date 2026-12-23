@@ -442,6 +442,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 request.MediaType == DlnaProfileType.Audio,
                 request.MediaSource.VideoType,
                 GetDvdImageTitle(request.MediaSource),
+                GetBlurayImagePlaylist(request.MediaSource)?.ImageClips,
                 cancellationToken);
         }
 
@@ -544,6 +545,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             bool isAudio,
             VideoType? videoType,
             DvdTitleInfo dvdTitle,
+            IReadOnlyList<BlurayImageClip> blurayClips,
             CancellationToken cancellationToken)
         {
             var args = extractChapters
@@ -627,6 +629,12 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 if (dvdTitle is not null)
                 {
                     ApplyDvdTitleInfo(result, dvdTitle, extractChapters);
+                }
+                else if (blurayClips?.Count > 0)
+                {
+                    // A clip that the playlist only plays a part of says little about the playlist's bitrate.
+                    var wholeClips = blurayClips.Where(c => c.InPoint is null && c.OutPoint is null).ToList();
+                    ApplyDiscSize(result, (wholeClips.Count > 0 ? wholeClips : blurayClips).Select(c => (c.Ranges.Sum(r => r.End - r.Start), c.Duration)));
                 }
 
                 return new ProbeResultNormalizer(_logger, _localization).GetMediaInfo(result, videoType, isAudio, primaryPath, protocol);
@@ -1610,6 +1618,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 result.Format.Duration = title.Duration.TotalSeconds.ToString(CultureInfo.InvariantCulture);
             }
 
+            ApplyDiscSize(result, title.Parts.Select(p => (p.Range.End - p.Range.Start, p.Duration)));
+
             if (extractChapters && (result.Chapters is null || result.Chapters.Count == 0) && title.Chapters.Count > 0)
             {
                 var chapters = new List<MediaChapter>(title.Chapters.Count);
@@ -1629,6 +1639,25 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
                 result.Chapters = chapters;
             }
+        }
+
+        /// <summary>
+        /// Replaces the size and the bitrate that ffprobe found. Those are about the script that it read.
+        /// </summary>
+        /// <param name="result">The ffprobe result.</param>
+        /// <param name="parts">The size and playing time of each part of the disc that the script plays.</param>
+        internal static void ApplyDiscSize(InternalMediaInfoResult result, IEnumerable<(long Size, TimeSpan Duration)> parts)
+        {
+            if (result.Format is null)
+            {
+                return;
+            }
+
+            var (size, duration) = parts.Aggregate((Size: 0L, Duration: TimeSpan.Zero), (sum, part) => (sum.Size + part.Size, sum.Duration + part.Duration));
+            result.Format.Size = size.ToString(CultureInfo.InvariantCulture);
+            result.Format.BitRate = duration > TimeSpan.Zero
+                ? Math.Round(size * 8 / duration.TotalSeconds).ToString(CultureInfo.InvariantCulture)
+                : null;
         }
 
         /// <inheritdoc />
