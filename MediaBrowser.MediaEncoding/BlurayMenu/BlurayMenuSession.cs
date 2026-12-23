@@ -29,12 +29,18 @@ internal sealed class BlurayMenuSession : IDisposable
     // Proxies close connections that stay silent.
     private static readonly TimeSpan _keepAliveInterval = TimeSpan.FromSeconds(15);
 
+    private static readonly TimeSpan _reconnectTime = TimeSpan.FromSeconds(30);
+
+    // Titles play without the menu, so the viewer can pause one and let the device sleep.
+    private static readonly TimeSpan _titleReconnectTime = TimeSpan.FromHours(12);
+
     private readonly Lock _lock = new();
     private Channel<byte[]>? _updates;
     private DateTime? _idleSince = DateTime.UtcNow;
     private byte[]? _shown;
     private int _version;
     private int? _leftVersion;
+    private bool _isTitle;
     private bool _isDisposed;
 
     /// <summary>
@@ -150,6 +156,19 @@ internal sealed class BlurayMenuSession : IDisposable
     }
 
     /// <summary>
+    /// Checks whether the app has been gone for so long that it won't come back.
+    /// </summary>
+    /// <param name="now">The time.</param>
+    /// <returns><c>true</c> if nobody needs the menu anymore.</returns>
+    public bool IsAbandoned(DateTime now)
+    {
+        lock (_lock)
+        {
+            return now - _idleSince >= (_isTitle ? _titleReconnectTime : _reconnectTime);
+        }
+    }
+
+    /// <summary>
     /// Notes that the menu went on to another playlist.
     /// </summary>
     /// <returns>The playlist's version, which counts up.</returns>
@@ -171,6 +190,13 @@ internal sealed class BlurayMenuSession : IDisposable
             }
 
             _leftVersion = _version;
+            _isTitle = false;
+            if (_idleSince.HasValue)
+            {
+                // An app that was gone during the title is about to connect again.
+                _idleSince = DateTime.UtcNow;
+            }
+
             Send(command);
         }
     }
@@ -194,6 +220,7 @@ internal sealed class BlurayMenuSession : IDisposable
 
             Source = source;
             IsDecoy = isDecoy;
+            _isTitle = isTitle;
             _shown = CreateMessage('V', update);
             Publish(_shown);
         }
@@ -215,6 +242,7 @@ internal sealed class BlurayMenuSession : IDisposable
         {
             if (version == _version)
             {
+                _isTitle = false;
                 _shown = CreateMessage('E', Encoding.UTF8.GetBytes(reason));
                 Publish(_shown);
             }

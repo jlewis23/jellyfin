@@ -118,6 +118,50 @@ public class BlurayMenuSessionTests
         await connection;
     }
 
+    [Fact]
+    public async Task IsAbandoned_AppIsGone_AllowsLongerDuringTitles()
+    {
+        var session = CreateSession(Guid.NewGuid());
+        Assert.True(IsAbandonedAfter(TimeSpan.FromMinutes(1)));
+
+        session.ShowPlaylist(session.StartPlaylist(), null, [], true, false);
+        Assert.False(IsAbandonedAfter(TimeSpan.FromHours(11)));
+        Assert.True(IsAbandonedAfter(TimeSpan.FromHours(13)));
+
+        // Once the title is over, the app has as long as in any menu.
+        var idleSince = session.IdleSince;
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        session.Leave(null, "end");
+        Assert.True(session.IdleSince > idleSince);
+        Assert.False(IsAbandonedAfter(TimeSpan.FromSeconds(20)));
+        Assert.True(IsAbandonedAfter(TimeSpan.FromMinutes(1)));
+
+        session.ShowPlaylist(session.StartPlaylist(), null, [], true, false);
+        session.ShowPlaylist(session.StartPlaylist(), null, [], false, false);
+        Assert.True(IsAbandonedAfter(TimeSpan.FromMinutes(1)));
+
+        session.ShowPlaylist(session.StartPlaylist(), null, [], true, false);
+        session.ShowError(session.StartPlaylist(), "why");
+        Assert.True(IsAbandonedAfter(TimeSpan.FromMinutes(1)));
+
+        bool IsAbandonedAfter(TimeSpan time) => session.IsAbandoned(session.IdleSince!.Value + time);
+    }
+
+    [Fact]
+    public async Task IsAbandoned_AppIsConnected_IsFalse()
+    {
+        var session = CreateSession(Guid.NewGuid());
+        using var cancellation = new CancellationTokenSource();
+        var connection = session.StreamUpdates(Stream.Null, cancellation.Token);
+        session.Leave(null, "menu");
+
+        Assert.Null(session.IdleSince);
+        Assert.False(session.IsAbandoned(DateTime.UtcNow + TimeSpan.FromDays(1)));
+
+        await cancellation.CancelAsync();
+        await connection;
+    }
+
     /// <summary>
     /// Creates a session whose process does nothing.
     /// </summary>

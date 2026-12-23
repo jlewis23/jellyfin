@@ -41,7 +41,7 @@ public interface IBlurayMenuManager
     /// and top edge of an area that changed and its new picture as PNG, all as 16-bit numbers. <c>V</c> gives the
     /// video to show, a <see cref="BlurayMenuVideo"/> as JSON. <c>E</c> says why the menu stopped, or why it can't show
     /// a video. <c>K</c> means nothing, and keeps the connection open. An app that lost its connection can call this
-    /// again within half a minute.
+    /// again within half a minute, or within 12 hours while it plays a title.
     /// </remarks>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>

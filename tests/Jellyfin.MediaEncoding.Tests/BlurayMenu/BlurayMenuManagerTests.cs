@@ -133,7 +133,7 @@ public class BlurayMenuManagerTests
     }
 
     [Fact]
-    public void FindExpendable_NobodyWatches_ReturnsOldest()
+    public async Task FindExpendable_NobodyWatches_ReturnsTheOneLeftFirst()
     {
         var sessions = new[] { BlurayMenuSessionTests.CreateSession(Guid.NewGuid()), BlurayMenuSessionTests.CreateSession(Guid.NewGuid()) };
         var start = sessions[1].StartTime;
@@ -141,6 +141,11 @@ public class BlurayMenuManagerTests
         // Its app may only just have started it.
         Assert.Null(BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromSeconds(1)));
         Assert.Same(sessions[0], BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromMinutes(1)));
+
+        // Somebody has watched the older one since.
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        await sessions[0].StreamUpdates(Stream.Null, new CancellationToken(true));
+        Assert.Same(sessions[1], BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromMinutes(1)));
     }
 
     private static BlurayDiscInfo CreatePlaylist(string name, params int[] clips)

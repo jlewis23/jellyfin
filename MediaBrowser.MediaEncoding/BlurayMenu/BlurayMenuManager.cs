@@ -64,7 +64,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     // Videos shorter than this, such as warnings, play as part of the menu.
     private static readonly TimeSpan _minTitleLength = TimeSpan.FromSeconds(60);
 
-    private static readonly TimeSpan _reconnectTime = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _abandonedCheckInterval = TimeSpan.FromSeconds(5);
 
     // Apps take a moment to connect to a menu that they started.
     private static readonly TimeSpan _connectTime = TimeSpan.FromSeconds(5);
@@ -227,15 +227,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             return false;
         }
 
-        try
-        {
-            await session.StreamUpdates(output, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _ = CloseWhenAbandoned(session);
-        }
-
+        await session.StreamUpdates(output, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -343,12 +335,10 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     /// <param name="sessions">The menus.</param>
     /// <param name="userId">The user who wants to start another one.</param>
     /// <param name="now">The time.</param>
-    /// <returns>The oldest menu that nobody is watching, or else the user's oldest, or <c>null</c> if all belong to others.</returns>
-    internal static BlurayMenuSession? FindExpendable(IEnumerable<BlurayMenuSession> sessions, Guid userId, DateTime now)
-    {
-        var oldest = sessions.OrderBy(s => s.StartTime).ToList();
-        return oldest.FirstOrDefault(s => now - s.IdleSince >= _connectTime) ?? oldest.FirstOrDefault(s => s.UserId.Equals(userId));
-    }
+    /// <returns>The menu that nobody has watched for the longest time, or else the user's oldest, or <c>null</c> if all belong to others.</returns>
+    internal static BlurayMenuSession? FindExpendable(IReadOnlyCollection<BlurayMenuSession> sessions, Guid userId, DateTime now)
+        => sessions.Where(s => now - s.IdleSince >= _connectTime).MinBy(s => s.IdleSince)
+            ?? sessions.Where(s => s.UserId.Equals(userId)).MinBy(s => s.StartTime);
 
     /// <summary>
     /// Finds Java's version in the release file that comes with it.
@@ -386,7 +376,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     {
         while (_sessions.Count >= MaxSessions)
         {
-            if (FindExpendable(_sessions.Values, userId, DateTime.UtcNow) is not { } session)
+            if (FindExpendable(_sessions.Values.ToList(), userId, DateTime.UtcNow) is not { } session)
             {
                 return false;
             }
@@ -681,12 +671,12 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     private async Task CloseWhenAbandoned(BlurayMenuSession session)
     {
-        var idleSince = session.IdleSince;
-        await Task.Delay(_reconnectTime).ConfigureAwait(false);
-        if (idleSince.HasValue && session.IdleSince == idleSince)
+        while (_sessions.ContainsKey(session.Id) && !session.IsAbandoned(DateTime.UtcNow))
         {
-            Close(session);
+            await Task.Delay(_abandonedCheckInterval).ConfigureAwait(false);
         }
+
+        Close(session);
     }
 
     private void Close(BlurayMenuSession session)
