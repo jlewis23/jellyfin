@@ -242,6 +242,19 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Equal(after, registers.GetGeneral(0));
         }
 
+        [Theory]
+        [InlineData(0x71A081040007000F, 7)] // if (SPRM1 == 15) g4 = 7
+        [InlineData(0x71A0810400070001, 0)] // if (SPRM1 == 1) g4 = 7
+        [InlineData(0x71A0020400070002, 7)] // if (g2 == 2) g4 = 7
+        public void Registers_CompareAndSet_ComparesAnyRegister(ulong command, int expected)
+        {
+            var registers = new DvdRegisters();
+
+            registers.Run(Commands(SetRegister(2, 2), command));
+
+            Assert.Equal(expected, registers.GetGeneral(4));
+        }
+
         [Fact]
         public void Registers_EndlessLoop_Ends()
             => Assert.Null(new DvdRegisters().Run(Commands(0x0001000000000001))); // Goto 1
@@ -251,6 +264,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         [InlineData(0x20A4000000050013, "if (g0 == 5) LinkPGCN 19")]
         [InlineData(0x00C1000002010015, "if (g0 >= 513) Goto 21")]
         [InlineData(0x3022000000010004, "if (g0 == g4) JumpTT 1")]
+        [InlineData(0x71A081040007000F, "if (SPRM1 == 15) g4 = 7")]
         [InlineData(0x4600000000000000, "SetHL_BTNN g0")]
         [InlineData(0x200100000000000D, "LinkTailPGC")]
         public void Command_ToString_ReadsLikeOtherTools(ulong command, string text)

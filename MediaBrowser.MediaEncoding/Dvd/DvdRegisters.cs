@@ -139,7 +139,7 @@ internal sealed class DvdRegisters
 
                 return 0;
             case 3:
-                if (Compare(command, _general[command.Bits(43, 4)], RegisterOrData(command, command.Bits(55, 1), 15)))
+                if (Compare(command, Register(command.Bits(47, 8)), RegisterOrData(command, command.Bits(55, 1), 15)))
                 {
                     Set(command, command.Bits(35, 4), command.Bits(19, 4), RegisterOrData(command, command.Bits(60, 1), 31));
                     link = Link(command);

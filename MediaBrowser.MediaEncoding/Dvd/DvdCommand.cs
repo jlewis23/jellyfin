@@ -136,7 +136,7 @@ internal readonly record struct DvdCommand(ulong Value)
         var op = Bits(54, 3);
         if (op != 0)
         {
-            text.Append("if (").Append(Register(Bits(43, 4))).Append(' ').Append(Compare(op)).Append(' ')
+            text.Append("if (").Append(Register(Bits(47, 8))).Append(' ').Append(Compare(op)).Append(' ')
                 .Append(RegisterOrData(Bits(55, 1) == 1, 15)).Append(") ");
         }
     }
