@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Pipelines;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -91,6 +92,32 @@ public class BlurayMenuSessionTests
         Assert.NotNull(session.IdleSince);
     }
 
+    [Fact]
+    public async Task StreamUpdates_Picture_AsksForTheNextOnceItIsSent()
+    {
+        // As on a slow connection, the next message has to wait until the app has the last one.
+        var updates = new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+        var commands = new Pipe();
+        var session = CreateSession(Guid.NewGuid(), commands.Writer.AsStream());
+        using var cancellation = new CancellationTokenSource();
+        var connection = session.StreamUpdates(updates.Writer.AsStream(), cancellation.Token);
+        Assert.Equal("refresh\n", await Read(commands.Reader));
+
+        session.Publish("O\u0003\0\0\0one"u8.ToArray());
+        session.Publish("O\u0003\0\0\0two"u8.ToArray());
+        session.Publish("V\u0005\0\0\0video"u8.ToArray());
+        Assert.Equal("O\u0003\0\0\0one", await Read(updates.Reader));
+        Assert.Equal("O\u0003\0\0\0two", await Read(updates.Reader));
+        var last = await updates.Reader.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.False(commands.Reader.TryRead(out _));
+
+        updates.Reader.AdvanceTo(last.Buffer.End);
+        Assert.Equal("next\n", await Read(commands.Reader));
+
+        await cancellation.CancelAsync();
+        await connection;
+    }
+
     /// <summary>
     /// Creates a session whose process does nothing.
     /// </summary>
@@ -112,5 +139,13 @@ public class BlurayMenuSessionTests
         await cancellation.CancelAsync();
         await connection;
         return Encoding.Latin1.GetString(output.ToArray());
+    }
+
+    private static async Task<string> Read(PipeReader reader)
+    {
+        var result = await reader.ReadAsync(TestContext.Current.CancellationToken);
+        var text = Encoding.Latin1.GetString(result.Buffer);
+        reader.AdvanceTo(result.Buffer.End);
+        return text;
     }
 }

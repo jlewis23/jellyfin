@@ -23,8 +23,8 @@ internal sealed class BlurayMenuSession : IDisposable
     /// </summary>
     public const int HeaderSize = 5;
 
-    // An app that has fallen this far behind isn't going to catch up.
-    private const int MaxWaitingUpdates = 1000;
+    // The menu waits until the app has a picture before it sends the next, so this many mean that something is wrong.
+    private const int MaxWaitingUpdates = 100;
 
     // Proxies close connections that stay silent.
     private static readonly TimeSpan _keepAliveInterval = TimeSpan.FromSeconds(15);
@@ -269,6 +269,7 @@ internal sealed class BlurayMenuSession : IDisposable
             // Have the app get the response's headers right away.
             await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             var nextUpdate = updates.Reader.WaitToReadAsync(cancellationToken).AsTask();
+            var hasPicture = false;
             while (true)
             {
                 if (await Task.WhenAny(nextUpdate, Task.Delay(_keepAliveInterval, cancellationToken)).ConfigureAwait(false) != nextUpdate)
@@ -283,6 +284,7 @@ internal sealed class BlurayMenuSession : IDisposable
                 {
                     while (updates.Reader.TryRead(out var update))
                     {
+                        hasPicture |= update[0] == (byte)'O';
                         await output.WriteAsync(update, cancellationToken).ConfigureAwait(false);
                     }
 
@@ -290,6 +292,12 @@ internal sealed class BlurayMenuSession : IDisposable
                 }
 
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                if (hasPicture && updates.Reader.Count == 0)
+                {
+                    // The app has taken the picture, so the menu can send what has changed since.
+                    hasPicture = false;
+                    Send("next");
+                }
             }
         }
         catch (OperationCanceledException)

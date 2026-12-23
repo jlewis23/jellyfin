@@ -82,6 +82,9 @@ internal sealed unsafe class MenuHost : IDisposable
     private Area _changedArea;
     private TimeSpan _lastOverlayTime;
 
+    // Whether the app has yet to get the last picture. Changes add up until then, so that it can't fall behind.
+    private bool _isPictureUnderway;
+
     private bool _hasMenu;
     private bool _isOpening = true;
     private bool _isMenuCalled;
@@ -248,6 +251,10 @@ internal sealed unsafe class MenuHost : IDisposable
                     _changedArea = new Area(0, 0, int.MaxValue, int.MaxValue);
                 }
 
+                _isPictureUnderway = false;
+                break;
+            case "next":
+                _isPictureUnderway = false;
                 break;
             case "quit":
                 _isQuitting = true;
@@ -456,7 +463,7 @@ internal sealed unsafe class MenuHost : IDisposable
     {
         var now = _clock.Elapsed;
         var isHidden = _isOpening && now - _openingTime <= _maxOpeningTime;
-        if (isHidden || now - _lastOverlayTime < _overlayInterval)
+        if (isHidden || _isPictureUnderway || now - _lastOverlayTime < _overlayInterval)
         {
             return;
         }
@@ -509,6 +516,7 @@ internal sealed unsafe class MenuHost : IDisposable
             BinaryPrimitives.WriteUInt16LittleEndian(message.AsSpan(2), (ushort)area.Top);
             picture.CopyTo(message, 4);
             Send('O', message);
+            _isPictureUnderway = true;
         }
     }
 

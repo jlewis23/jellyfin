@@ -36,7 +36,9 @@ internal static class PngWriter
         WriteChunk(png, "IHDR"u8, header);
 
         using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true))
+
+        // The fastest level is hardly faster, but the pictures of some menus would be twice as large.
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, true))
         {
             zlib.Write(rows);
         }
