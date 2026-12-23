@@ -89,25 +89,52 @@ internal sealed class AppContainerProcess : IDisposable
     /// <param name="folder">The folder.</param>
     /// <param name="container">The container.</param>
     /// <param name="rights">What it may do.</param>
+    /// <exception cref="InvalidOperationException">This process may not change who can use the folder.</exception>
     [SupportedOSPlatform("windows")]
     public static void GrantAccess(DirectoryInfo folder, SecurityIdentifier container, FileSystemRights rights)
     {
         var security = folder.GetAccessControl(AccessControlSections.Access);
-        var isGranted = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
-            .Cast<FileSystemAccessRule>()
-            .Any(r => r.AccessControlType == AccessControlType.Allow
-                && r.IdentityReference.Equals(container)
-                && (r.FileSystemRights & rights) == rights);
-        if (!isGranted)
+        if (IsGranted(security, container, rights))
         {
-            security.AddAccessRule(new FileSystemAccessRule(
-                container,
-                rights,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
+            return;
+        }
+
+        security.AddAccessRule(new FileSystemAccessRule(
+            container,
+            rights,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        try
+        {
             folder.SetAccessControl(security);
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new InvalidOperationException(
+                $"App containers can't use {folder.FullName}, and the server may not change that. Let ALL APPLICATION PACKAGES read the folder.",
+                ex);
+        }
+    }
+
+    /// <summary>
+    /// Checks whether an app container can already use a folder.
+    /// </summary>
+    /// <param name="security">The folder's access rules.</param>
+    /// <param name="container">The container.</param>
+    /// <param name="rights">What it has to be able to do.</param>
+    /// <returns><c>true</c> if it can.</returns>
+    [SupportedOSPlatform("windows")]
+    internal static bool IsGranted(DirectorySecurity security, SecurityIdentifier container, FileSystemRights rights)
+    {
+        // Windows gives every app container access to folders such as Program Files.
+        var allContainers = new SecurityIdentifier("S-1-15-2-1");
+        return security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .Any(r => r.AccessControlType == AccessControlType.Allow
+                && (r.IdentityReference.Equals(container) || r.IdentityReference.Equals(allContainers))
+                && !r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+                && (r.FileSystemRights & rights) == rights);
     }
 
     /// <summary>

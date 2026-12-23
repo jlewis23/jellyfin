@@ -350,15 +350,18 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     [SupportedOSPlatform("windows")]
     private AppContainerProcess StartProcess(string path, string folder, string audioLanguage, string subtitleLanguage)
     {
+        // Unless the server brings its own .NET, the program needs the one that the server uses.
+        var runtime = Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+        var hasRuntime = File.Exists(Path.Join(runtime, "dotnet.exe"));
+
         var container = AppContainerProcess.GetContainer(ContainerName);
         AppContainerProcess.GrantAccess(Directory.CreateDirectory(folder), container, FileSystemRights.Modify);
-        AppContainerProcess.GrantAccess(new DirectoryInfo(_libraryFolder), container, FileSystemRights.ReadAndExecute);
-
-        // App containers can use the Program Files folder anyway, and the server may not change it.
-        var programFolder = new DirectoryInfo(AppContext.BaseDirectory);
-        if (!programFolder.FullName.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), StringComparison.OrdinalIgnoreCase))
+        foreach (var readable in new[] { _libraryFolder, AppContext.BaseDirectory, JavaHome!, hasRuntime ? runtime : null })
         {
-            AppContainerProcess.GrantAccess(programFolder, container, FileSystemRights.ReadAndExecute);
+            if (readable is not null)
+            {
+                AppContainerProcess.GrantAccess(new DirectoryInfo(readable), container, FileSystemRights.ReadAndExecute);
+            }
         }
 
         var environment = new Dictionary<string, string>
@@ -379,17 +382,15 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             ["JAVA_TOOL_OPTIONS"] = "-XX:-UsePerfData -Djava.security.manager=allow \"-Djava.io.tmpdir=" + folder + "\""
         };
 
+        if (hasRuntime)
+        {
+            environment["DOTNET_ROOT"] = runtime;
+        }
+
         // For finding out why a disc's menu doesn't work; see libbluray's log_control.h.
         if (Environment.GetEnvironmentVariable("BD_DEBUG_MASK") is { Length: > 0 } debugMask)
         {
             environment["BD_DEBUG_MASK"] = debugMask;
-        }
-
-        // Unless the server brings its own .NET, the program needs the one that the server uses.
-        var runtime = Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
-        if (File.Exists(Path.Join(runtime, "dotnet.exe")))
-        {
-            environment["DOTNET_ROOT"] = runtime;
         }
 
         using var image = File.OpenHandle(path);
