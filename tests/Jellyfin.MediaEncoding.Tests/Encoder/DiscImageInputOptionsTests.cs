@@ -121,6 +121,17 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Fact]
+        public void GetDiscImageInputOptions_ImageWasInUse_ScansDiscLater()
+        {
+            _examiner.SetupSequence(e => e.GetDiscInfo(_imagePath))
+                .Throws(new IOException("The image is in use"))
+                .Returns(new BlurayDiscInfo { PlaylistName = "00001.MPLS" });
+
+            Assert.Equal(string.Empty, _encoder.GetDiscImageInputOptions(BlurayImage()));
+            Assert.Equal("-playlist 1", _encoder.GetDiscImageInputOptions(BlurayImage()));
+        }
+
+        [Fact]
         public void GetDiscImageInputOptions_NoPlaylistFound_LetsFfmpegChoose()
         {
             _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo());

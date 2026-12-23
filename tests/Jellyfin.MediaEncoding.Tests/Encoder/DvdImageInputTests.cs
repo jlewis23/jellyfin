@@ -135,6 +135,18 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             Assert.NotNull(_encoder.GetDvdImageTitle(DvdImage()));
         }
 
+        [Fact]
+        public void GetDvdImageTitle_ImageWasInUse_IsReadLater()
+        {
+            WriteDvdImage();
+            using (File.Open(_imagePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Null(_encoder.GetDvdImageTitle(DvdImage()));
+            }
+
+            Assert.NotNull(_encoder.GetDvdImageTitle(DvdImage()));
+        }
+
         [Theory]
         [InlineData(VideoType.VideoFile, null)]
         [InlineData(VideoType.Iso, IsoType.BluRay)]

@@ -1444,13 +1444,15 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 {
                     playlist = playlistNumber;
                 }
+
+                _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist, clips);
             }
             catch (Exception ex)
             {
+                // The image may just be in use, so the next call tries again.
                 _logger.LogWarning(ex, "Could not read the playlists of Blu-ray image {Path}; ffmpeg will choose the title", path);
             }
 
-            _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist, clips);
             return (playlist, clips);
         }
 
@@ -1483,11 +1485,10 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 return cached.Title;
             }
 
-            DvdTitleInfo title = null;
             try
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
-                title = mediaSource.DvdTitleNumber is { } titleNumber
+                var title = mediaSource.DvdTitleNumber is { } titleNumber
                     ? DvdImageReader.ReadTitle(stream, titleNumber)
                     : DvdImageReader.ReadMainTitle(stream);
                 if (title is null)
@@ -1512,14 +1513,16 @@ namespace MediaBrowser.MediaEncoding.Encoder
                             path);
                     }
                 }
+
+                _dvdImageTitles[(path, mediaSource.DvdTitleNumber)] = (file.LastWriteTimeUtc, file.Length, title);
+                return title;
             }
             catch (Exception ex)
             {
+                // The image may just be in use, so the next call tries again.
                 _logger.LogWarning(ex, "Could not read the titles of DVD image {Path}", path);
+                return null;
             }
-
-            _dvdImageTitles[(path, mediaSource.DvdTitleNumber)] = (file.LastWriteTimeUtc, file.Length, title);
-            return title;
         }
 
         /// <summary>
