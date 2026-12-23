@@ -1,5 +1,8 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using MediaBrowser.MediaEncoding.BlurayMenu;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
@@ -89,6 +92,33 @@ public class BlurayMenuManagerTests
     [InlineData("", null)]
     public void ParseJavaVersion_ReturnsMajorVersion(string release, int? expected)
         => Assert.Equal(expected, BlurayMenuManager.ParseJavaVersion(release));
+
+    [Fact]
+    public async Task FindExpendable_LeavesOtherViewersAlone()
+    {
+        var viewer = Guid.NewGuid();
+        using var cancellation = new CancellationTokenSource();
+        var sessions = new[] { Guid.NewGuid(), viewer, viewer, Guid.NewGuid() }.Select(u => BlurayMenuSessionTests.CreateSession(u)).ToArray();
+        var connections = sessions.Select(s => s.StreamUpdates(Stream.Null, cancellation.Token)).ToArray();
+        var later = DateTime.UtcNow + TimeSpan.FromMinutes(1);
+
+        Assert.Same(sessions[1], BlurayMenuManager.FindExpendable(sessions, viewer, later));
+        Assert.Null(BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), later));
+
+        await cancellation.CancelAsync();
+        await Task.WhenAll(connections);
+    }
+
+    [Fact]
+    public void FindExpendable_NobodyWatches_ReturnsOldest()
+    {
+        var sessions = new[] { BlurayMenuSessionTests.CreateSession(Guid.NewGuid()), BlurayMenuSessionTests.CreateSession(Guid.NewGuid()) };
+        var start = sessions[1].StartTime;
+
+        // Its app may only just have started it.
+        Assert.Null(BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromSeconds(1)));
+        Assert.Same(sessions[0], BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromMinutes(1)));
+    }
 
     private static BlurayDiscInfo CreatePlaylist(string name, params int[] clips)
         => new()

@@ -52,15 +52,26 @@ public class BlurayMenuController : BaseJellyfinApiController
     /// <param name="itemId">The item id.</param>
     /// <response code="200">Menu started.</response>
     /// <response code="404">Item not found, or its menu can't be started.</response>
+    /// <response code="503">Other users have as many menus open as the server can run.</response>
     /// <returns>The menu session.</returns>
     [HttpPost("Videos/{itemId}/BlurayMenu")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public ActionResult<BlurayMenuSessionInfo> OpenBlurayMenu([FromRoute, Required] Guid itemId)
-        => _libraryManager.GetItemById<Video>(itemId, User.GetUserId()) is { } video
-            && _blurayMenuManager.Open(video, User.GetUserId()) is { } sessionId
-            ? new BlurayMenuSessionInfo { SessionId = sessionId }
-            : NotFound();
+    {
+        if (_libraryManager.GetItemById<Video>(itemId, User.GetUserId()) is not { } video)
+        {
+            return NotFound();
+        }
+
+        if (_blurayMenuManager.Open(video, User.GetUserId(), out var isBusy) is { } sessionId)
+        {
+            return new BlurayMenuSessionInfo { SessionId = sessionId };
+        }
+
+        return isBusy ? StatusCode(StatusCodes.Status503ServiceUnavailable) : NotFound();
+    }
 
     /// <summary>
     /// Gets what a Blu-ray menu shows, as a stream of messages that goes on until the menu ends.

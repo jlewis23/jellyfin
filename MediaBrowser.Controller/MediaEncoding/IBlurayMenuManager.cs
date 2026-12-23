@@ -27,8 +27,9 @@ public interface IBlurayMenuManager
     /// </summary>
     /// <param name="video">The Blu-ray image.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="isBusy">Whether it can't be started because other users' menus take up the server.</param>
     /// <returns>The session's id, or <c>null</c> if the menu can't be started.</returns>
-    string? Open(Video video, Guid userId);
+    string? Open(Video video, Guid userId, out bool isBusy);
 
     /// <summary>
     /// Writes what the menu shows, until the app disconnects or the menu ends.

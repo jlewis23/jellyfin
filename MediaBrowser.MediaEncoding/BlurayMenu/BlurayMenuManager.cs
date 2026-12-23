@@ -65,6 +65,9 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     private static readonly TimeSpan _reconnectTime = TimeSpan.FromSeconds(30);
 
+    // Apps take a moment to connect to a menu that they started.
+    private static readonly TimeSpan _connectTime = TimeSpan.FromSeconds(5);
+
     private readonly ConcurrentDictionary<string, BlurayMenuSession> _sessions = new(StringComparer.Ordinal);
     private readonly Lock _startLock = new();
     private readonly IMediaEncoder _mediaEncoder;
@@ -154,44 +157,49 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     /// <inheritdoc />
-    public string? Open(Video video, Guid userId)
+    public string? Open(Video video, Guid userId, out bool isBusy)
     {
         ArgumentNullException.ThrowIfNull(video);
 
+        isBusy = false;
         if (!OperatingSystem.IsWindows() || !IsSupported || video.IsoType != IsoType.BluRay || !File.Exists(video.Path))
         {
             return null;
         }
 
-        // Every menu takes a few hundred megabytes of memory. Make room by ending the oldest.
-        foreach (var oldest in _sessions.Values.OrderBy(s => s.StartTime).Take(_sessions.Count - MaxSessions + 1).ToList())
-        {
-            Close(oldest);
-        }
-
+        var path = video.Path;
+        var streams = video.GetMediaStreams();
         var id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         var folder = Path.Join(_workFolder, id);
         var user = _userManager.GetUserById(userId);
-        AppContainerProcess process;
-        try
+        BlurayMenuSession session;
+
+        // Only one at a time, so that all of them count. Windows can't set up the app container for several menus at the
+        // same time either.
+        lock (_startLock)
         {
-            // Windows can't set up the app container for several menus at the same time.
-            lock (_startLock)
+            if (!MakeRoom(userId))
             {
-                process = StartProcess(video.Path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
+                _logger.LogWarning("Can't start the menu of Blu-ray image {Path}, since other viewers are using {Count} menus", path, MaxSessions);
+                isBusy = true;
+                return null;
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Could not start the menu of Blu-ray image {Path}", video.Path);
-            DeleteFolder(folder);
-            return null;
+
+            try
+            {
+                var process = StartProcess(path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
+                session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, Task.Run(() => _blurayExaminer.GetDiscInfo(path)), streams);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not start the menu of Blu-ray image {Path}", path);
+                DeleteFolder(folder);
+                return null;
+            }
+
+            _sessions[id] = session;
         }
 
-        var path = video.Path;
-        var movie = Task.Run(() => _blurayExaminer.GetDiscInfo(path));
-        var session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, movie, video.GetMediaStreams());
-        _sessions[id] = session;
         _ = Task.Run(() => ReadMessages(session));
         _ = Task.Run(() => ReadErrors(session));
         _ = CloseWhenAbandoned(session);
@@ -305,6 +313,19 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     /// <summary>
+    /// Finds a menu to end when there are too many.
+    /// </summary>
+    /// <param name="sessions">The menus.</param>
+    /// <param name="userId">The user who wants to start another one.</param>
+    /// <param name="now">The time.</param>
+    /// <returns>The oldest menu that nobody is watching, or else the user's oldest, or <c>null</c> if all belong to others.</returns>
+    internal static BlurayMenuSession? FindExpendable(IEnumerable<BlurayMenuSession> sessions, Guid userId, DateTime now)
+    {
+        var oldest = sessions.OrderBy(s => s.StartTime).ToList();
+        return oldest.FirstOrDefault(s => now - s.IdleSince >= _connectTime) ?? oldest.FirstOrDefault(s => s.UserId.Equals(userId));
+    }
+
+    /// <summary>
     /// Finds Java's version in the release file that comes with it.
     /// </summary>
     /// <param name="release">The file's contents.</param>
@@ -331,6 +352,21 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         {
             return null;
         }
+    }
+
+    private bool MakeRoom(Guid userId)
+    {
+        while (_sessions.Count >= MaxSessions)
+        {
+            if (FindExpendable(_sessions.Values, userId, DateTime.UtcNow) is not { } session)
+            {
+                return false;
+            }
+
+            Close(session);
+        }
+
+        return true;
     }
 
     // Discs know languages by the same codes as ISO 639-2/T.
