@@ -101,6 +101,28 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Null(DvdImageReader.ReadTitle(image, 3));
         }
 
+        [Fact]
+        public void ReadTitle_ProgramChainWithoutChapters_IsReadByItself()
+        {
+            var builder = new DvdImageBuilder();
+            var titleSet = builder.AddTitleSet();
+            titleSet.ProgramChains.Add(Chain([1], (Plain, 30, 0, 9)));
+            titleSet.ProgramChains.Add(Chain([1, 2], (Plain, 60, 10, 19), (Plain, 20, 20, 29)));
+            titleSet.Titles.Add([(1, 1)]);
+            builder.AddTitle(1, 1);
+            using var image = new MemoryStream(builder.Build());
+
+            var title = DvdImageReader.ReadTitle(image, 1, 2);
+
+            Assert.NotNull(title);
+            Assert.Equal((1, 2), (title.TitleNumber, title.ProgramChainNumber));
+            Assert.Equal(TimeSpan.FromSeconds(80), title.Duration);
+            Assert.Equal(TimeSpan.FromSeconds(60), title.GetCellStart(2, 2));
+            Assert.Empty(title.Chapters);
+            Assert.Null(DvdImageReader.ReadTitle(image, 1)!.ProgramChainNumber);
+            Assert.Null(DvdImageReader.ReadTitle(image, 1, 3));
+        }
+
         [Theory]
         [InlineData(new byte[] { 0x01, 0x58, 0x32, 0xD1 }, 7119.4790)] // 213371 frames, at 1001/30000 seconds each
         [InlineData(new byte[] { 0x00, 0x00, 0x01, 0xC0 }, 1.001)]

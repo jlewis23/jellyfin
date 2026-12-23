@@ -117,8 +117,10 @@ internal sealed class DvdVirtualMachine
             return Current;
         }
 
-        // The whole title was played, so continue from the end of its last program chain.
-        var last = GetParts() is { Count: > 0 } parts ? parts[^1].ProgramChain : _programChainNumber;
+        // The whole title was played, so continue from the end of its last program chain. Those without chapters play
+        // by themselves.
+        var parts = GetParts();
+        var last = parts?.Any(p => p.ProgramChain == _programChainNumber) == true ? parts[^1].ProgramChain : _programChainNumber;
         if (last != _programChainNumber && !SetProgramChain(last))
         {
             return Stop();

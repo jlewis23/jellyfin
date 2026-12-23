@@ -147,6 +147,26 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             Assert.NotNull(_encoder.GetDvdImageTitle(DvdImage()));
         }
 
+        [Fact]
+        public void GetDvdImageTitle_ProgramChain_IsKeptApartFromItsTitle()
+        {
+            var builder = new DvdImageBuilder();
+            var titleSet = builder.AddTitleSet();
+            titleSet.ProgramChains.Add(new DvdImageBuilder.ProgramChainSpec { Programs = [1], Cells = [(0, 60, 0, 9)] });
+            titleSet.ProgramChains.Add(new DvdImageBuilder.ProgramChainSpec { Programs = [1], Cells = [(0, 30, 10, 19)] });
+            titleSet.Titles.Add([(1, 1)]);
+            builder.AddTitle(1, 1);
+            File.WriteAllBytes(_imagePath, builder.Build());
+            var title = DvdImage();
+            title.DvdTitleNumber = 1;
+            var programChain = DvdImage();
+            programChain.DvdTitleNumber = 1;
+            programChain.DvdProgramChainNumber = 2;
+
+            Assert.Equal(TimeSpan.FromSeconds(60), _encoder.GetDvdImageTitle(title)!.Duration);
+            Assert.Equal(TimeSpan.FromSeconds(30), _encoder.GetDvdImageTitle(programChain)!.Duration);
+        }
+
         [Theory]
         [InlineData(10, false)]
         [InlineData(5, true)]

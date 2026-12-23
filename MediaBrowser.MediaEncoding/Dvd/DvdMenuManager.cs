@@ -334,7 +334,13 @@ public class DvdMenuManager : IDvdMenuManager
         DvdTitleInfo? main;
         using (var image = OpenImage(session.Path))
         {
-            title = DvdImageReader.ReadTitle(session.Disc, stop.TitleNumber, image);
+            title = DvdImageReader.ReadTitle(session.Disc, stop.TitleNumber, null, image);
+            if (title?.CellStarts.ContainsKey(stop.ProgramChainNumber) != true)
+            {
+                // The disc went on to something that isn't among the title's chapters.
+                title = DvdImageReader.ReadTitle(session.Disc, stop.TitleNumber, stop.ProgramChainNumber, image);
+            }
+
             main = DvdImageReader.ReadMainTitle(session.Disc, image);
         }
 
@@ -344,7 +350,7 @@ public class DvdMenuManager : IDvdMenuManager
         }
 
         // The main title is what the item itself plays, so its progress and chapters keep working.
-        var source = title.TitleNumber == main?.TitleNumber
+        var source = title.TitleNumber == main?.TitleNumber && title.ProgramChainNumber is null
             ? null
             : await GetTitleSource(session, title, cancellationToken).ConfigureAwait(false);
         session.Shown = stop;
@@ -382,7 +388,10 @@ public class DvdMenuManager : IDvdMenuManager
 
     private async Task<MediaSourceInfo> GetTitleSource(DvdMenuSession session, DvdTitleInfo title, CancellationToken cancellationToken)
     {
-        var id = string.Create(CultureInfo.InvariantCulture, $"{session.VideoId:N}-dvd-title-{title.TitleNumber}")
+        var name = title.ProgramChainNumber is { } programChain
+            ? string.Create(CultureInfo.InvariantCulture, $"{title.TitleNumber}-{programChain}")
+            : title.TitleNumber.ToString(CultureInfo.InvariantCulture);
+        var id = $"{session.VideoId:N}-dvd-title-{name}"
             .GetMD5()
             .ToString("N", CultureInfo.InvariantCulture);
         if (session.TitleSource is { } current && string.Equals(current.Id, id, StringComparison.Ordinal))
@@ -393,13 +402,14 @@ public class DvdMenuManager : IDvdMenuManager
         var source = new MediaSourceInfo
         {
             Id = id,
-            Name = string.Create(CultureInfo.InvariantCulture, $"Title {title.TitleNumber}"),
+            Name = $"Title {name}",
             Path = session.Path,
             Protocol = MediaProtocol.File,
             Container = "iso",
             VideoType = VideoType.Iso,
             IsoType = IsoType.Dvd,
-            DvdTitleNumber = title.TitleNumber
+            DvdTitleNumber = title.TitleNumber,
+            DvdProgramChainNumber = title.ProgramChainNumber
         };
 
         var info = await _mediaEncoder.GetMediaInfo(

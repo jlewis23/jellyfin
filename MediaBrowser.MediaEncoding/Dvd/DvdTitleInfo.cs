@@ -15,6 +15,11 @@ public sealed class DvdTitleInfo
     public required int TitleNumber { get; init; }
 
     /// <summary>
+    /// Gets the number of the program chain, if this is only one that the title goes to besides those with its chapters.
+    /// </summary>
+    public int? ProgramChainNumber { get; init; }
+
+    /// <summary>
     /// Gets the playing time.
     /// </summary>
     public required TimeSpan Duration { get; init; }

@@ -40,6 +40,9 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         };
 
         private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, params DvdProgramChain[] titles)
+            => Player(firstPlay, menus, titles, []);
+
+        private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, DvdProgramChain[] titles, DvdProgramChain[] withoutChapters)
         {
             var disc = new DvdDisc
             {
@@ -66,7 +69,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                         Titles = titles
                             .Select((t, i) => (IReadOnlyList<DvdPartOfTitle>)t.Programs.Select((_, p) => new DvdPartOfTitle(i + 1, p + 1)).ToArray())
                             .ToArray(),
-                        ProgramChains = titles
+                        ProgramChains = [.. titles, .. withoutChapters]
                     }
                 }
             };
@@ -187,6 +190,22 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             player.Start();
 
             Assert.Equal(DvdDomain.Stopped, player.EndTitle().Domain);
+        }
+
+        [Fact]
+        public void EndTitle_ProgramChainWithoutChapters_IsPlayedAndLeft()
+        {
+            var player = Player(
+                Commands(JumpTitle1),
+                [Chain([_still])],
+                [Chain([_video], next: 2)],
+                [Chain([_video], post: Commands(CallRootMenu))]);
+            player.Start();
+
+            var stop = player.EndTitle();
+
+            Assert.Equal((DvdDomain.Title, 1, 2), (stop.Domain, stop.TitleNumber, stop.ProgramChainNumber));
+            Assert.Equal(DvdDomain.TitleSetMenu, player.EndTitle().Domain);
         }
 
         [Fact]

@@ -74,7 +74,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         private readonly ConcurrentDictionary<(string Path, int? Playlist), (DateTime LastWriteTimeUtc, long Length, BlurayDiscInfo Playlist)> _blurayImagePlaylists = new();
 
         // Likewise the main title of each DVD image.
-        private readonly ConcurrentDictionary<(string Path, int? TitleNumber), (DateTime LastWriteTimeUtc, long Length, DvdTitleInfo Title)> _dvdImageTitles = new();
+        private readonly ConcurrentDictionary<(string Path, int? TitleNumber, int? ProgramChain), (DateTime LastWriteTimeUtc, long Length, DvdTitleInfo Title)> _dvdImageTitles = new();
 
         // The tracks that last until the end of a disc image's title, by the script that plays it.
         private readonly ConcurrentDictionary<string, IReadOnlySet<int>> _discImageTracksAtEnd = new();
@@ -679,6 +679,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     VideoType = mediaSource.VideoType,
                     IsoType = mediaSource.IsoType,
                     DvdTitleNumber = mediaSource.DvdTitleNumber,
+                    DvdProgramChainNumber = mediaSource.DvdProgramChainNumber,
                     BlurayPlaylistNumber = mediaSource.BlurayPlaylistNumber
                 };
             }
@@ -1514,7 +1515,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 return null;
             }
 
-            if (_dvdImageTitles.TryGetValue((path, mediaSource.DvdTitleNumber), out var cached)
+            var key = (path, mediaSource.DvdTitleNumber, mediaSource.DvdProgramChainNumber);
+            if (_dvdImageTitles.TryGetValue(key, out var cached)
                 && cached.LastWriteTimeUtc == file.LastWriteTimeUtc
                 && cached.Length == file.Length)
             {
@@ -1525,7 +1527,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             {
                 using var stream = OpenDiscImage(path);
                 var title = mediaSource.DvdTitleNumber is { } titleNumber
-                    ? DvdImageReader.ReadTitle(stream, titleNumber)
+                    ? DvdImageReader.ReadTitle(stream, titleNumber, mediaSource.DvdProgramChainNumber)
                     : DvdImageReader.ReadMainTitle(stream);
                 if (title is null)
                 {
@@ -1555,7 +1557,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     }
                 }
 
-                _dvdImageTitles[(path, mediaSource.DvdTitleNumber)] = (file.LastWriteTimeUtc, file.Length, title);
+                _dvdImageTitles[key] = (file.LastWriteTimeUtc, file.Length, title);
                 return title;
             }
             catch (Exception ex)

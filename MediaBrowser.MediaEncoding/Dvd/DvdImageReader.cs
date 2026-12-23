@@ -43,13 +43,14 @@ public static class DvdImageReader
     /// </summary>
     /// <param name="image">The image, readable and seekable.</param>
     /// <param name="titleNumber">The disc-wide title number, from one.</param>
+    /// <param name="programChainNumber">The program chain to play by itself, from one, or <c>null</c> for those with the title's chapters.</param>
     /// <returns>The title, or <c>null</c> if the image has no such readable title.</returns>
-    public static DvdTitleInfo? ReadTitle(Stream image, int titleNumber)
+    public static DvdTitleInfo? ReadTitle(Stream image, int titleNumber, int? programChainNumber = null)
     {
         ArgumentNullException.ThrowIfNull(image);
 
         return DvdDiscReader.Read(image)
-            .Select(disc => ReadTitle(disc, titleNumber, image))
+            .Select(disc => ReadTitle(disc, titleNumber, programChainNumber, image))
             .FirstOrDefault(title => title is not null);
     }
 
@@ -61,7 +62,7 @@ public static class DvdImageReader
     /// <returns>The main title, or <c>null</c> if the disc has no readable title.</returns>
     internal static DvdTitleInfo? ReadMainTitle(DvdDisc disc, Stream image)
         => disc.Titles
-            .Select(entry => ReadTitle(disc, entry.TitleNumber, image))
+            .Select(entry => ReadTitle(disc, entry.TitleNumber, null, image))
             .OfType<DvdTitleInfo>()
             .MaxBy(title => title.Duration);
 
@@ -70,9 +71,10 @@ public static class DvdImageReader
     /// </summary>
     /// <param name="disc">The disc.</param>
     /// <param name="titleNumber">The disc-wide title number, from one.</param>
+    /// <param name="programChainNumber">The program chain to play by itself, from one, or <c>null</c> for those with the title's chapters.</param>
     /// <param name="image">The image the disc was read from.</param>
     /// <returns>The title, or <c>null</c> if it isn't readable.</returns>
-    internal static DvdTitleInfo? ReadTitle(DvdDisc disc, int titleNumber, Stream image)
+    internal static DvdTitleInfo? ReadTitle(DvdDisc disc, int titleNumber, int? programChainNumber, Stream image)
     {
         if (titleNumber < 1 || titleNumber > disc.Titles.Count)
         {
@@ -88,8 +90,8 @@ public static class DvdImageReader
         }
 
         // Most titles play one program chain; a few chain several, one after another.
-        var parts = titleSet.Titles[entry.TitleSetTitle - 1];
-        var chain = parts.Select(p => p.ProgramChain).Distinct().ToList();
+        var parts = programChainNumber.HasValue ? [] : titleSet.Titles[entry.TitleSetTitle - 1];
+        var chain = programChainNumber is { } single ? [single] : parts.Select(p => p.ProgramChain).Distinct().ToList();
         if (chain.Count == 0 || chain.Any(n => n < 1 || n > titleSet.ProgramChains.Count))
         {
             return null;
@@ -166,6 +168,7 @@ public static class DvdImageReader
         return new DvdTitleInfo
         {
             TitleNumber = entry.TitleNumber,
+            ProgramChainNumber = programChainNumber,
             Duration = duration,
             Chapters = chapters,
             Parts = titleParts,
