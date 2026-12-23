@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.MediaEncoding.Encoder;
@@ -136,7 +137,7 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         [InlineData(2, true)] // Ends early
         [InlineData(3, true)] // Isn't in the first clip
         [InlineData(9, false)]
-        public void NeedsSilence_BlurayTrackHasGap_ReturnsTrue(int streamIndex, bool expected)
+        public void NeedsSilence_BlurayTrackHasGap_ReturnsTrue(int track, bool expected)
         {
             var first = DiscTrackEndsTests.CreateBlurayClip(10, (0x1100, 10), (0x1101, 10));
             var second = DiscTrackEndsTests.CreateBlurayClip(10, (0x1100, 10), (0x1101, 5), (0x1102, 10));
@@ -152,7 +153,12 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
                 ]
             });
 
-            Assert.Equal(expected, _encoder.NeedsSilence(BlurayImage(), new MediaStream { Type = MediaStreamType.Audio, Index = streamIndex }));
+            // Subtitles in a file next to the image come before the disc's tracks.
+            var source = BlurayImage();
+            var tracks = Enumerable.Range(0, 10).Select(i => new MediaStream { Type = i == 0 ? MediaStreamType.Video : MediaStreamType.Audio, Index = i + 1 }).ToList();
+            source.MediaStreams = [new MediaStream { Type = MediaStreamType.Subtitle, IsExternal = true, Path = _imagePath + ".srt" }, .. tracks];
+
+            Assert.Equal(expected, _encoder.NeedsSilence(source, tracks[track]));
         }
 
         [Fact]

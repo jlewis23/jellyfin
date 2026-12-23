@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -127,14 +128,32 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         {
             var title = CreateTitle(0, 0x80, 0x81, 0x20);
 
-            Assert.Equal(expected, DvdMenuManager.GetStreamIndex(title, title, null, isSubtitle, number));
+            Assert.Equal(expected, DvdMenuManager.GetStreamIndex(title, title, CreateStreams(), null, isSubtitle, number));
+        }
+
+        [Theory]
+        [InlineData(false, 1, 4)]
+        [InlineData(true, 0, 5)]
+        public void GetStreamIndex_FilesNextToTheImage_AreLeftOut(bool isSubtitle, int number, int expected)
+        {
+            var title = CreateTitle(0, 0x80, 0x81, 0x20);
+
+            Assert.Equal(expected, DvdMenuManager.GetStreamIndex(title, title, CreateStreams(MediaStreamType.Subtitle, MediaStreamType.Audio), null, isSubtitle, number));
+        }
+
+        [Fact]
+        public void GetStreamIndex_OtherNumberOfTracks_ReturnsNull()
+        {
+            var title = CreateTitle(0, 0x80, 0x81, 0x82, 0x20);
+
+            Assert.Null(DvdMenuManager.GetStreamIndex(title, title, CreateStreams(), null, false, 1));
         }
 
         [Theory]
         [InlineData(0, 2)]
         [InlineData(null, 2)] // It has no other sound
         public void GetStreamIndex_CopyOfMovie_FindsTrackInTheMovie(int? number, int expected)
-            => Assert.Equal(expected, DvdMenuManager.GetStreamIndex(CreateTitle(0, 0x81, 0x20), CreateTitle(0, 0x80, 0x81, 0x20), null, false, number));
+            => Assert.Equal(expected, DvdMenuManager.GetStreamIndex(CreateTitle(0, 0x81, 0x20), CreateTitle(0, 0x80, 0x81, 0x20), CreateStreams(), null, false, number));
 
         private static double GetSeconds(DvdMenuState? state) => TimeSpan.FromTicks(state!.RunTimeTicks).TotalSeconds;
 
@@ -154,12 +173,24 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
 
             await File.WriteAllBytesAsync(_imagePath, builder.Build(), TestContext.Current.CancellationToken);
             return await _manager.Open(
-                new Video { Id = _videoId, Path = _imagePath, IsoType = IsoType.Dvd },
+                new DvdVideo { Id = _videoId, Path = _imagePath, IsoType = IsoType.Dvd },
                 Guid.Empty,
                 false,
                 null,
                 TestContext.Current.CancellationToken);
         }
+
+        // The tracks of a title with two for sound and one for subtitles, after those of files next to the image.
+        private static MediaStream[] CreateStreams(params MediaStreamType[] externalTypes)
+            => externalTypes
+                .Select(type => new MediaStream { Type = type, IsExternal = true })
+                .Concat(new[] { MediaStreamType.Video, MediaStreamType.Audio, MediaStreamType.Audio, MediaStreamType.Subtitle }.Select(type => new MediaStream { Type = type }))
+                .Select((stream, index) =>
+                {
+                    stream.Index = index;
+                    return stream;
+                })
+                .ToArray();
 
         private static DvdTitleInfo CreateTitle(long start, params int[] streamIds)
             => new()
@@ -173,5 +204,10 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                     .SelectMany(tracks => tracks.Select((id, i) => new DvdTrackInfo(id, tracks.Key, null, false, i)))
                     .ToList()
             };
+
+        private sealed class DvdVideo : Video
+        {
+            public override IReadOnlyList<MediaStream> GetMediaStreams() => [];
+        }
     }
 }

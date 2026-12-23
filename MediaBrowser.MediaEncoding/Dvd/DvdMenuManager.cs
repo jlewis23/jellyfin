@@ -97,6 +97,7 @@ public class DvdMenuManager : IDvdMenuManager
             Path = path,
             Disc = disc,
             LastUsed = DateTime.UtcNow,
+            MovieStreams = video.GetMediaStreams(),
             Player = new DvdVirtualMachine(
                 disc,
                 (vobSector, cell) =>
@@ -215,23 +216,29 @@ public class DvdMenuManager : IDvdMenuManager
         => title.Parts.SequenceEqual(movie.Parts) && title.Tracks.All(t => movie.Tracks.Any(m => m.StreamId == t.StreamId));
 
     /// <summary>
-    /// Finds a track that the disc chose among those that ffmpeg plays: the video comes first, followed by the tracks.
+    /// Finds a track that the disc chose among those that ffmpeg plays.
     /// </summary>
     /// <param name="title">The title that the disc wants to play.</param>
     /// <param name="played">The title that is played, which is the movie for its copies.</param>
+    /// <param name="streams">The tracks that ffmpeg found in the title that is played.</param>
     /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
     /// <param name="isSubtitle">Whether to look for subtitles.</param>
     /// <param name="number">The track's number among those of its kind, or <c>null</c> if the disc chose none.</param>
     /// <returns>The track's index, or <c>null</c> to leave the choice to the app.</returns>
-    internal static int? GetStreamIndex(DvdTitleInfo title, DvdTitleInfo played, Version? ffmpegVersion, bool isSubtitle, int? number)
+    internal static int? GetStreamIndex(DvdTitleInfo title, DvdTitleInfo played, IEnumerable<MediaStream> streams, Version? ffmpegVersion, bool isSubtitle, int? number)
     {
         // A copy of the movie can have less sound to choose from, such as only one language. Players take the first then.
         var tracks = title.Tracks.Where(t => t.IsSubtitle == isSubtitle).ToList();
         var chosen = number is null && !isSubtitle && tracks.Count < played.Tracks.Count(t => !t.IsSubtitle)
             ? tracks.FirstOrDefault()
             : tracks.FirstOrDefault(t => t.Number == number);
-        var index = DvdConcatScript.GetTracks(played, ffmpegVersion).ToList().FindIndex(t => t.StreamId == chosen?.StreamId);
-        return index >= 0 ? index + 1 : null;
+        var playedTracks = DvdConcatScript.GetTracks(played, ffmpegVersion).Where(t => t.IsSubtitle == isSubtitle).ToList();
+        var index = playedTracks.FindIndex(t => t.StreamId == chosen?.StreamId);
+
+        // Files next to the image can add tracks of their own, which come before the disc's.
+        var type = isSubtitle ? MediaStreamType.Subtitle : MediaStreamType.Audio;
+        var found = streams.Where(s => s.Type == type && !s.IsExternal).OrderBy(s => s.Index).ToList();
+        return index >= 0 && found.Count == playedTracks.Count ? found[index].Index : null;
     }
 
     private static FileStream OpenImage(string path)
@@ -419,6 +426,7 @@ public class DvdMenuManager : IDvdMenuManager
         var isMovie = main is not null && IsMovie(title, main);
         var source = isMovie ? null : await GetTitleSource(session, title, cancellationToken).ConfigureAwait(false);
         var played = isMovie ? main! : title;
+        var streams = source?.MediaStreams ?? session.MovieStreams;
         var version = _mediaEncoder.EncoderVersion;
         session.Shown = stop;
         session.Screen = null;
@@ -434,8 +442,8 @@ public class DvdMenuManager : IDvdMenuManager
             RunTimeTicks = title.Duration.Ticks,
             StartPositionTicks = (stop.ResumePosition ?? title.GetCellStart(stop.ProgramChainNumber, stop.CellNumber)).Ticks,
             MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture),
-            AudioStreamIndex = GetStreamIndex(title, played, version, false, session.Player.AudioTrack),
-            SubtitleStreamIndex = session.Player.SubtitleTrack is -1 ? -1 : GetStreamIndex(title, played, version, true, session.Player.SubtitleTrack)
+            AudioStreamIndex = GetStreamIndex(title, played, streams, version, false, session.Player.AudioTrack),
+            SubtitleStreamIndex = session.Player.SubtitleTrack is -1 ? -1 : GetStreamIndex(title, played, streams, version, true, session.Player.SubtitleTrack)
         };
     }
 

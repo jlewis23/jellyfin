@@ -168,9 +168,10 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Theory]
-        [InlineData(10, false)]
-        [InlineData(5, true)]
-        public void NeedsSilence_DvdSoundEndsEarly_ReturnsTrue(double soundEnd, bool expected)
+        [InlineData(10, false, false)]
+        [InlineData(5, false, true)]
+        [InlineData(5, true, true)]
+        public void NeedsSilence_DvdSoundEndsEarly_ReturnsTrue(double soundEnd, bool hasExternalSubtitles, bool expected)
         {
             var clip = DiscTrackEndsTests.CreateDvdClip(10, 0, (0x80, soundEnd));
             var builder = new DvdImageBuilder();
@@ -185,7 +186,15 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             clip.CopyTo(image, builder.TitleVobSector(1) * SectorSize);
             File.WriteAllBytes(_imagePath, image);
 
-            Assert.Equal(expected, _encoder.NeedsSilence(DvdImage(), new MediaStream { Type = MediaStreamType.Audio, Index = 1 }));
+            var source = DvdImage();
+            var sound = new MediaStream { Type = MediaStreamType.Audio };
+            source.MediaStreams = [new MediaStream { Type = MediaStreamType.Video }, sound];
+            if (hasExternalSubtitles)
+            {
+                source.MediaStreams = [new MediaStream { Type = MediaStreamType.Subtitle, IsExternal = true, Path = _imagePath + ".srt" }, .. source.MediaStreams];
+            }
+
+            Assert.Equal(expected, _encoder.NeedsSilence(source, sound));
         }
 
         [Theory]

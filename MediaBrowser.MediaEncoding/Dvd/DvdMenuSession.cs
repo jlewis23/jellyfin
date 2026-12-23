@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
 
 namespace MediaBrowser.MediaEncoding.Dvd;
@@ -28,6 +30,11 @@ internal sealed class DvdMenuSession
     public SemaphoreSlim Lock { get; } = new(1, 1);
 
     public DateTime LastUsed { get; set; }
+
+    /// <summary>
+    /// Gets the tracks of the movie, which the item plays.
+    /// </summary>
+    public required IReadOnlyList<MediaStream> MovieStreams { get; init; }
 
     /// <summary>
     /// Gets or sets how often the disc has gone on.

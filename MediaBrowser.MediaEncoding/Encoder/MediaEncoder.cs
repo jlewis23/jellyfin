@@ -1408,15 +1408,17 @@ namespace MediaBrowser.MediaEncoding.Encoder
         {
             var title = GetDvdImageTitle(mediaSource);
             var playlist = GetBlurayImagePlaylist(mediaSource);
-            if (title is null && !(playlist?.ImageClips?.Count > 0))
+            if (audioStream.IsExternal || (title is null && !(playlist?.ImageClips?.Count > 0)))
             {
                 return false;
             }
 
-            // A DVD title's video comes before its tracks.
+            // Files next to the image can add tracks of their own, which come before the disc's. A DVD title's video comes
+            // before its tracks.
+            var index = EncodingHelper.FindIndex(mediaSource.MediaStreams, audioStream);
             var track = title is null
-                ? playlist.StreamPids.ElementAtOrDefault(audioStream.Index)
-                : DvdConcatScript.GetTracks(title, _ffmpegVersion).ElementAtOrDefault(audioStream.Index - 1)?.StreamId ?? 0;
+                ? playlist.StreamPids.ElementAtOrDefault(index)
+                : DvdConcatScript.GetTracks(title, _ffmpegVersion).ElementAtOrDefault(index - 1)?.StreamId ?? 0;
             if (track == 0)
             {
                 return false;
