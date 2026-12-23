@@ -81,6 +81,15 @@ public class BlurayMenuManagerTests
     public void GetStreamIndex_OtherNumberOfTracks_ReturnsNull()
         => Assert.Null(BlurayMenuManager.GetStreamIndex(_disc, _streams.Skip(2), MediaStreamType.Audio, 2));
 
+    [Theory]
+    [InlineData("IMPLEMENTOR=\"Somebody\"\nJAVA_RUNTIME_VERSION=\"24+1\"\nJAVA_VERSION=\"21.0.13.1\"\n", 21)]
+    [InlineData("JAVA_VERSION=\"24\"\r\n", 24)]
+    [InlineData("JAVA_VERSION=\"1.8.0_392\"\n", 8)]
+    [InlineData("OS_NAME=\"Windows\"\n", null)]
+    [InlineData("", null)]
+    public void ParseJavaVersion_ReturnsMajorVersion(string release, int? expected)
+        => Assert.Equal(expected, BlurayMenuManager.ParseJavaVersion(release));
+
     private static BlurayDiscInfo CreatePlaylist(string name, params int[] clips)
         => new()
         {

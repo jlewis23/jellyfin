@@ -10,6 +10,7 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
@@ -32,15 +33,15 @@ namespace MediaBrowser.MediaEncoding.BlurayMenu;
 /// Runs the menus of Blu-ray images, each in a process of its own.
 /// </summary>
 /// <remarks>
-/// This needs Java, and libbluray in the <c>libbluray</c> folder of the program data: the library and the ones it
-/// needs in <c>bin</c>, and its Java part in <c>java</c>. The menus are programs from the disc, so they run in a
+/// This needs Java 12 to 23, and libbluray in the <c>libbluray</c> folder of the program data: the library and the ones
+/// it needs in <c>bin</c>, and its Java part in <c>java</c>. The menus are programs from the disc, so they run in a
 /// Windows app container, without network access or access to other files. Other systems aren't supported yet.
 /// <para>
 /// This needs more testing. So far it has only run the Java menus of three discs. Simple menus, which don't use Java,
 /// haven't been tried at all, and neither have discs without a menu or running the server as a Windows service.
 /// </para>
 /// </remarks>
-public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
+public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 {
     private const string ContainerName = "Jellyfin.BlurayMenu";
     private const string LibraryName = "libbluray-4.dll";
@@ -48,6 +49,10 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private const int MaxMessageSize = 64 * 1024 * 1024;
     private const int SubtitlesOff = 0xFFFF;
     private const string DefaultLanguage = "eng";
+
+    // Java's option to allow a security manager came with version 12, and version 24 no longer starts with it.
+    private const int MinJavaVersion = 12;
+    private const int MaxJavaVersion = 23;
 
     // Decoy playlists of a movie are about as long as the real one.
     private const double MinDecoyLength = 0.9;
@@ -67,6 +72,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private readonly string _libraryFolder;
     private readonly string _workFolder;
     private readonly CancellationTokenRegistration _stopRegistration;
+    private bool _isJavaReported;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BlurayMenuManager"/> class.
@@ -114,11 +120,35 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     /// <inheritdoc />
     public bool IsSupported
-        => OperatingSystem.IsWindows()
-            && File.Exists(ProgramPath)
-            && File.Exists(Path.Join(_libraryFolder, "bin", LibraryName))
-            && JavaHome is { } java
-            && File.Exists(Path.Join(java, "bin", "server", "jvm.dll"));
+    {
+        get
+        {
+            // Without libbluray, nobody expects this server to have menus.
+            if (!OperatingSystem.IsWindows() || !File.Exists(ProgramPath) || !File.Exists(Path.Join(_libraryFolder, "bin", LibraryName)))
+            {
+                return false;
+            }
+
+            var version = GetJavaVersion();
+            if (version is >= MinJavaVersion and <= MaxJavaVersion)
+            {
+                return true;
+            }
+
+            if (!_isJavaReported)
+            {
+                _isJavaReported = true;
+                _logger.LogWarning(
+                    "Blu-ray menus need Java {MinVersion} to {MaxVersion}. JAVA_HOME is {JavaHome}, which has version {Version}",
+                    MinJavaVersion,
+                    MaxJavaVersion,
+                    JavaHome,
+                    version);
+            }
+
+            return false;
+        }
+    }
 
     /// <inheritdoc />
     public string? Open(Video video, Guid userId)
@@ -268,6 +298,35 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
         var tracks = streams.Where(s => s.Type == type && !s.IsExternal).OrderBy(s => s.Index).ToList();
         var index = pids.IndexOf(disc.PlaylistPids.Where(pids.Contains).ElementAtOrDefault(number - 1));
         return index >= 0 && pids.Count == tracks.Count ? tracks[index].Index : null;
+    }
+
+    /// <summary>
+    /// Finds Java's version in the release file that comes with it.
+    /// </summary>
+    /// <param name="release">The file's contents.</param>
+    /// <returns>The major version, or <c>null</c> if it isn't there.</returns>
+    internal static int? ParseJavaVersion(string release)
+        => int.TryParse(JavaVersionRegex().Match(release).Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : null;
+
+    // Up to version 8, they were called 1.8 and so on.
+    [GeneratedRegex("^JAVA_VERSION=\"(?:1\\.)?([0-9]+)", RegexOptions.Multiline)]
+    private static partial Regex JavaVersionRegex();
+
+    private static int? GetJavaVersion()
+    {
+        if (JavaHome is not { Length: > 0 } java || !File.Exists(Path.Join(java, "bin", "server", "jvm.dll")))
+        {
+            return null;
+        }
+
+        try
+        {
+            return ParseJavaVersion(File.ReadAllText(Path.Join(java, "release")));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     // Discs know languages by the same codes as ISO 639-2/T.
