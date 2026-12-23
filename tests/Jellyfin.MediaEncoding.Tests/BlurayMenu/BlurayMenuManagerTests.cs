@@ -61,6 +61,14 @@ public class BlurayMenuManagerTests
         Assert.False(BlurayMenuManager.IsMovie(CreatePlaylist("00002.MPLS", 2), movie));
     }
 
+    [Fact]
+    public void IsDecoy_OnlyIfClipsAreInAnotherOrder()
+    {
+        Assert.False(BlurayMenuManager.IsDecoy(CreatePlaylist("00001.mpls", 1, 2, 3, 4), _movie));
+        Assert.False(BlurayMenuManager.IsDecoy(CreatePlaylist("00002.MPLS", 1, 2, 3, 4), _movie));
+        Assert.True(BlurayMenuManager.IsDecoy(CreatePlaylist("00003.MPLS", 4, 2, 3, 1), _movie));
+    }
+
     [Theory]
     [InlineData(MediaStreamType.Audio, 1, 1)]
     [InlineData(MediaStreamType.Audio, 2, 3)]
@@ -70,19 +78,34 @@ public class BlurayMenuManagerTests
     [InlineData(MediaStreamType.Audio, 0, null)]
     [InlineData(MediaStreamType.Subtitle, 0xFFF, null)]
     public void GetStreamIndex_Number_CountsInTheOrderOfThePlaylist(MediaStreamType type, int number, int? expected)
-        => Assert.Equal(expected, BlurayMenuManager.GetStreamIndex(_disc, _streams, type, number));
+        => Assert.Equal(expected, BlurayMenuManager.GetStreamIndex(_disc, _disc, _streams, type, number));
 
     [Fact]
     public void GetStreamIndex_ExternalSubtitles_AreLeftOut()
     {
         var streams = _streams.Prepend(new MediaStream { Type = MediaStreamType.Subtitle, Index = 6, IsExternal = true });
 
-        Assert.Equal(4, BlurayMenuManager.GetStreamIndex(_disc, streams, MediaStreamType.Subtitle, 2));
+        Assert.Equal(4, BlurayMenuManager.GetStreamIndex(_disc, _disc, streams, MediaStreamType.Subtitle, 2));
     }
 
     [Fact]
     public void GetStreamIndex_OtherNumberOfTracks_ReturnsNull()
-        => Assert.Null(BlurayMenuManager.GetStreamIndex(_disc, _streams.Skip(2), MediaStreamType.Audio, 2));
+        => Assert.Null(BlurayMenuManager.GetStreamIndex(_disc, _disc, _streams.Skip(2), MediaStreamType.Audio, 2));
+
+    [Fact]
+    public void GetStreamIndex_OtherPlaylist_FindsSameTrack()
+    {
+        // A copy of the movie that starts with another language.
+        var copy = new BlurayDiscInfo
+        {
+            MediaStreams = _disc.MediaStreams,
+            StreamPids = _disc.StreamPids,
+            PlaylistPids = [0x1011, 0x1101, 0x1100, 0x1200, 0x1201]
+        };
+
+        Assert.Equal(3, BlurayMenuManager.GetStreamIndex(copy, _disc, _streams, MediaStreamType.Audio, 1));
+        Assert.Equal(1, BlurayMenuManager.GetStreamIndex(copy, _disc, _streams, MediaStreamType.Audio, 2));
+    }
 
     [Theory]
     [InlineData("IMPLEMENTOR=\"Somebody\"\nJAVA_RUNTIME_VERSION=\"24+1\"\nJAVA_VERSION=\"21.0.13.1\"\n", 21)]
