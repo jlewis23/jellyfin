@@ -58,6 +58,7 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private static readonly TimeSpan _reconnectTime = TimeSpan.FromSeconds(30);
 
     private readonly ConcurrentDictionary<string, BlurayMenuSession> _sessions = new(StringComparer.Ordinal);
+    private readonly Lock _startLock = new();
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IBlurayExaminer _blurayExaminer;
     private readonly IUserManager _userManager;
@@ -141,7 +142,11 @@ public sealed class BlurayMenuManager : IBlurayMenuManager, IDisposable
         AppContainerProcess process;
         try
         {
-            process = StartProcess(video.Path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
+            // Windows can't set up the app container for several menus at the same time.
+            lock (_startLock)
+            {
+                process = StartProcess(video.Path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
+            }
         }
         catch (Exception ex)
         {
