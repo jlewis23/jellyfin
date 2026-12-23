@@ -120,16 +120,17 @@ public class DvdMenuManager : IDvdMenuManager
             session.Player.Start();
         }
 
-        var state = await Show(session, cancellationToken).ConfigureAwait(false);
+        session.State = await Show(session, cancellationToken).ConfigureAwait(false);
         _sessions[session.Id] = session;
-        return state;
+        return session.State;
     }
 
     /// <inheritdoc />
-    public Task<DvdMenuState?> Press(string sessionId, Guid userId, int button, CancellationToken cancellationToken)
-        => Use(
+    public Task<DvdMenuState?> Press(string sessionId, Guid userId, int? number, int button, CancellationToken cancellationToken)
+        => GoOn(
             sessionId,
             userId,
+            number,
             session =>
             {
                 var buttons = session.Screen?.Highlight?.Buttons;
@@ -137,34 +138,24 @@ public class DvdMenuManager : IDvdMenuManager
                 {
                     session.Player.Activate(button, buttons[button - 1].Command);
                 }
-
-                return Show(session, cancellationToken);
             },
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<DvdMenuState?> EndTitle(string sessionId, Guid userId, CancellationToken cancellationToken)
-        => Use(
-            sessionId,
-            userId,
-            session =>
-            {
-                session.Player.EndTitle();
-                return Show(session, cancellationToken);
-            },
-            cancellationToken);
+    public Task<DvdMenuState?> EndTitle(string sessionId, Guid userId, int? number, CancellationToken cancellationToken)
+        => GoOn(sessionId, userId, number, session => session.Player.EndTitle(), cancellationToken);
 
     /// <inheritdoc />
-    public Task<DvdMenuState?> CallMenu(string sessionId, Guid userId, TimeSpan position, CancellationToken cancellationToken)
-        => Use(
+    public Task<DvdMenuState?> CallMenu(string sessionId, Guid userId, int? number, TimeSpan position, CancellationToken cancellationToken)
+        => GoOn(
             sessionId,
             userId,
+            number,
             session =>
             {
                 var current = session.Player.Current;
                 var (programChain, cell) = session.Title?.FindCell(position) ?? (current.ProgramChainNumber, current.CellNumber);
                 session.Player.CallMenu(programChain, cell, position);
-                return Show(session, cancellationToken);
             },
             cancellationToken);
 
@@ -292,6 +283,25 @@ public class DvdMenuManager : IDvdMenuManager
         }
     }
 
+    // Has the disc go on, but only once from each state. An app that got no answer asks again, and the disc may have gone
+    // on by then, or may have been interrupted while it worked out what to show.
+    private Task<DvdMenuState?> GoOn(string sessionId, Guid userId, int? number, Action<DvdMenuSession> goOn, CancellationToken cancellationToken)
+        => Use(
+            sessionId,
+            userId,
+            async session =>
+            {
+                if (number is null || number == session.Number)
+                {
+                    session.Number++;
+                    session.State = null;
+                    goOn(session);
+                }
+
+                return session.State ??= await Show(session, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken);
+
     private void RemoveExpiredSessions()
     {
         var oldest = DateTime.UtcNow - _sessionLifetime;
@@ -301,7 +311,7 @@ public class DvdMenuManager : IDvdMenuManager
         }
     }
 
-    private async Task<DvdMenuState?> Show(DvdMenuSession session, CancellationToken cancellationToken)
+    private async Task<DvdMenuState> Show(DvdMenuSession session, CancellationToken cancellationToken)
     {
         for (var i = 0; i < MaxUnreadableTitles; i++)
         {
@@ -335,7 +345,7 @@ public class DvdMenuManager : IDvdMenuManager
 
         session.Screen = null;
         session.ScreenId = null;
-        return new DvdMenuState { SessionId = session.Id, Type = DvdMenuStateType.Stopped };
+        return new DvdMenuState { SessionId = session.Id, Number = session.Number, Type = DvdMenuStateType.Stopped };
     }
 
     private static DvdMenuState ShowMenu(DvdMenuSession session, DvdStop stop)
@@ -360,6 +370,7 @@ public class DvdMenuManager : IDvdMenuManager
         return new DvdMenuState
         {
             SessionId = session.Id,
+            Number = session.Number,
             Type = DvdMenuStateType.Menu,
             ScreenId = screenId,
             Width = DvdMenuRenderer.Width,
@@ -417,6 +428,7 @@ public class DvdMenuManager : IDvdMenuManager
         return new DvdMenuState
         {
             SessionId = session.Id,
+            Number = session.Number,
             Type = DvdMenuStateType.Title,
             TitleNumber = title.TitleNumber,
             RunTimeTicks = title.Duration.Ticks,

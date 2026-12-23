@@ -32,29 +32,32 @@ public interface IDvdMenuManager
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="number">The number of the menu's state, or <c>null</c> for whichever is showing. The disc only goes on once from each.</param>
     /// <param name="button">The number of the button, counted from 1.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What to show next.</returns>
-    Task<DvdMenuState?> Press(string sessionId, Guid userId, int button, CancellationToken cancellationToken);
+    Task<DvdMenuState?> Press(string sessionId, Guid userId, int? number, int button, CancellationToken cancellationToken);
 
     /// <summary>
     /// Continues after a title has played to its end.
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="number">The number of the title's state, or <c>null</c> for whichever is showing. The disc only goes on once from each.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What to show next.</returns>
-    Task<DvdMenuState?> EndTitle(string sessionId, Guid userId, CancellationToken cancellationToken);
+    Task<DvdMenuState?> EndTitle(string sessionId, Guid userId, int? number, CancellationToken cancellationToken);
 
     /// <summary>
     /// Leaves the playing title for the disc's menu.
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="number">The number of the title's state, or <c>null</c> for whichever is showing. The disc only goes on once from each.</param>
     /// <param name="position">The position in the title, which the menu may offer to resume at.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>What to show next.</returns>
-    Task<DvdMenuState?> CallMenu(string sessionId, Guid userId, TimeSpan position, CancellationToken cancellationToken);
+    Task<DvdMenuState?> CallMenu(string sessionId, Guid userId, int? number, TimeSpan position, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets the background picture of the current menu as a JPEG.

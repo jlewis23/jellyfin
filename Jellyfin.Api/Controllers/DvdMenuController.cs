@@ -67,6 +67,7 @@ public class DvdMenuController : BaseJellyfinApiController
     /// </summary>
     /// <param name="sessionId">The DVD session id.</param>
     /// <param name="button">The number of the button, counted from 1.</param>
+    /// <param name="number">Optional. The number of the state that this is about, so that a request that arrives twice counts once.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">Button pressed.</response>
     /// <response code="404">DVD session not found.</response>
@@ -77,13 +78,15 @@ public class DvdMenuController : BaseJellyfinApiController
     public async Task<ActionResult<DvdMenuState>> PressDvdMenuButton(
         [FromRoute, Required] string sessionId,
         [FromRoute, Required] int button,
+        [FromQuery] int? number,
         CancellationToken cancellationToken)
-        => ToResult(await _dvdMenuManager.Press(sessionId, User.GetUserId(), button, cancellationToken).ConfigureAwait(false));
+        => ToResult(await _dvdMenuManager.Press(sessionId, User.GetUserId(), number, button, cancellationToken).ConfigureAwait(false));
 
     /// <summary>
     /// Reports that a DVD title has played to its end.
     /// </summary>
     /// <param name="sessionId">The DVD session id.</param>
+    /// <param name="number">Optional. The number of the state that this is about, so that a request that arrives twice counts once.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">Disc continued.</response>
     /// <response code="404">DVD session not found.</response>
@@ -93,13 +96,15 @@ public class DvdMenuController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<DvdMenuState>> EndDvdTitle(
         [FromRoute, Required] string sessionId,
+        [FromQuery] int? number,
         CancellationToken cancellationToken)
-        => ToResult(await _dvdMenuManager.EndTitle(sessionId, User.GetUserId(), cancellationToken).ConfigureAwait(false));
+        => ToResult(await _dvdMenuManager.EndTitle(sessionId, User.GetUserId(), number, cancellationToken).ConfigureAwait(false));
 
     /// <summary>
     /// Leaves the playing DVD title for the disc's menu.
     /// </summary>
     /// <param name="sessionId">The DVD session id.</param>
+    /// <param name="number">Optional. The number of the state that this is about, so that a request that arrives twice counts once.</param>
     /// <param name="positionTicks">The position in the title, which the menu may offer to resume at.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">Menu called.</response>
@@ -110,9 +115,10 @@ public class DvdMenuController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<DvdMenuState>> CallDvdMenu(
         [FromRoute, Required] string sessionId,
+        [FromQuery] int? number,
         [FromQuery] long positionTicks,
         CancellationToken cancellationToken)
-        => ToResult(await _dvdMenuManager.CallMenu(sessionId, User.GetUserId(), TimeSpan.FromTicks(positionTicks), cancellationToken).ConfigureAwait(false));
+        => ToResult(await _dvdMenuManager.CallMenu(sessionId, User.GetUserId(), number, TimeSpan.FromTicks(positionTicks), cancellationToken).ConfigureAwait(false));
 
     /// <summary>
     /// Gets the background picture of a DVD menu.

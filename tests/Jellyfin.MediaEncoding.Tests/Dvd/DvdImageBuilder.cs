@@ -172,6 +172,8 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                     Put32(image, start + 0x1C + (s * 4), pgc.SubpictureControl[s]);
                 }
 
+                Put16(image, start + 0x9C, pgc.NextProgramChain);
+
                 const int ProgramMap = 0xEC;
                 var cellTable = ProgramMap + pgc.Programs.Length + (pgc.Programs.Length % 2);
                 Put16(image, start + 0xE6, ProgramMap);
@@ -252,6 +254,9 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             public int[] Programs { get; set; } = Array.Empty<int>();
 
             public (byte Category, int Seconds, long FirstSector, long LastSector)[] Cells { get; set; } = Array.Empty<(byte, int, long, long)>();
+
+            /// <summary>Gets or sets the program chain that plays after this one, counted from 1, or 0 for none.</summary>
+            public int NextProgramChain { get; set; }
 
             public int[] AudioControl { get; } = new int[8];
 

@@ -22,6 +22,23 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
     {
         private readonly string _imagePath = Path.GetTempFileName();
         private readonly Guid _videoId = Guid.NewGuid();
+        private readonly Mock<IMediaEncoder> _mediaEncoder = new();
+        private readonly DvdMenuManager _manager;
+
+        public DvdMenuManagerTests()
+        {
+            _mediaEncoder.Setup(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new MediaInfo());
+            var configurationManager = new Mock<IServerConfigurationManager>();
+            configurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
+
+            // Like the real one, the user manager throws if it is asked for the user of an API key.
+            _manager = new DvdMenuManager(
+                _mediaEncoder.Object,
+                new Mock<IUserManager>(MockBehavior.Strict).Object,
+                Mock.Of<ILocalizationManager>(),
+                configurationManager.Object,
+                NullLogger<DvdMenuManager>.Instance);
+        }
 
         public void Dispose() => File.Delete(_imagePath);
 
@@ -48,6 +65,45 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
 
             Assert.Equal(2, state!.TitleNumber);
             Assert.NotEqual(_videoId.ToString("N"), state.MediaSourceId);
+        }
+
+        [Fact]
+        public async Task EndTitle_RequestArrivesTwice_GoesOnOnce()
+        {
+            var first = await Open(new DvdImageBuilder(), (0, 30, 0, 9), (0, 20, 10, 19), (0, 10, 20, 29));
+
+            var second = await EndTitle(first!, first!.Number);
+            var again = await EndTitle(first, first.Number);
+            var third = await EndTitle(first, second!.Number);
+
+            Assert.Equal([30, 20, 20, 10], new[] { first, second, again, third }.Select(GetSeconds));
+            Assert.Equal(second.Number, again!.Number);
+        }
+
+        [Fact]
+        public async Task EndTitle_RequestWasInterrupted_GoesOnOnce()
+        {
+            _mediaEncoder
+                .SetupSequence(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new OperationCanceledException())
+                .ReturnsAsync(new MediaInfo());
+            var first = await Open(new DvdImageBuilder(), (0, 30, 0, 9), (0, 20, 10, 19), (0, 10, 20, 29));
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => EndTitle(first!, first!.Number));
+            var second = await EndTitle(first!, first!.Number);
+
+            Assert.Equal(20, GetSeconds(second));
+        }
+
+        [Fact]
+        public async Task EndTitle_WithoutNumber_AlwaysGoesOn()
+        {
+            var first = await Open(new DvdImageBuilder(), (0, 30, 0, 9), (0, 20, 10, 19), (0, 10, 20, 29));
+
+            await EndTitle(first!, null);
+            var third = await EndTitle(first!, null);
+
+            Assert.Equal(10, GetSeconds(third));
         }
 
         [Fact]
@@ -80,31 +136,24 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         public void GetStreamIndex_CopyOfMovie_FindsTrackInTheMovie(int? number, int expected)
             => Assert.Equal(expected, DvdMenuManager.GetStreamIndex(CreateTitle(0, 0x81, 0x20), CreateTitle(0, 0x80, 0x81, 0x20), null, false, number));
 
-        // Opens a disc whose titles play one cell each.
+        private static double GetSeconds(DvdMenuState? state) => TimeSpan.FromTicks(state!.RunTimeTicks).TotalSeconds;
+
+        private Task<DvdMenuState?> EndTitle(DvdMenuState state, int? number)
+            => _manager.EndTitle(state.SessionId, Guid.Empty, number, TestContext.Current.CancellationToken);
+
+        // Opens a disc whose titles play one cell each, one after the other.
         private async Task<DvdMenuState?> Open(DvdImageBuilder builder, params (byte Category, int Seconds, long FirstSector, long LastSector)[] titles)
         {
             var titleSet = builder.AddTitleSet();
             for (var i = 1; i <= titles.Length; i++)
             {
-                titleSet.ProgramChains.Add(new DvdImageBuilder.ProgramChainSpec { Programs = [1], Cells = [titles[i - 1]] });
+                titleSet.ProgramChains.Add(new DvdImageBuilder.ProgramChainSpec { Programs = [1], Cells = [titles[i - 1]], NextProgramChain = i < titles.Length ? i + 1 : 0 });
                 titleSet.Titles.Add([(i, 1)]);
                 builder.AddTitle(1, i);
             }
 
             await File.WriteAllBytesAsync(_imagePath, builder.Build(), TestContext.Current.CancellationToken);
-            var configurationManager = new Mock<IServerConfigurationManager>();
-            configurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-            var mediaEncoder = new Mock<IMediaEncoder>();
-            mediaEncoder.Setup(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new MediaInfo());
-
-            // Like the real one, the user manager throws if it is asked for the user of an API key.
-            var manager = new DvdMenuManager(
-                mediaEncoder.Object,
-                new Mock<IUserManager>(MockBehavior.Strict).Object,
-                Mock.Of<ILocalizationManager>(),
-                configurationManager.Object,
-                NullLogger<DvdMenuManager>.Instance);
-            return await manager.Open(
+            return await _manager.Open(
                 new Video { Id = _videoId, Path = _imagePath, IsoType = IsoType.Dvd },
                 Guid.Empty,
                 false,

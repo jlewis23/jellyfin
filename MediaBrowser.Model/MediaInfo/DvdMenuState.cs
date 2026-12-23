@@ -14,6 +14,12 @@ public class DvdMenuState
     public required string SessionId { get; set; }
 
     /// <summary>
+    /// Gets or sets a number that goes up with each request that has the disc go on. An app that got no answer to one
+    /// can send it again with the number it knows, and the disc goes on only once.
+    /// </summary>
+    public int Number { get; set; }
+
+    /// <summary>
     /// Gets or sets what to show.
     /// </summary>
     public DvdMenuStateType Type { get; set; }

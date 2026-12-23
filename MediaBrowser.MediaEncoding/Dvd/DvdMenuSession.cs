@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.MediaInfo;
 
 namespace MediaBrowser.MediaEncoding.Dvd;
 
@@ -27,6 +28,16 @@ internal sealed class DvdMenuSession
     public SemaphoreSlim Lock { get; } = new(1, 1);
 
     public DateTime LastUsed { get; set; }
+
+    /// <summary>
+    /// Gets or sets how often the disc has gone on.
+    /// </summary>
+    public int Number { get; set; }
+
+    /// <summary>
+    /// Gets or sets what the disc shows, or <c>null</c> if that has yet to be worked out.
+    /// </summary>
+    public DvdMenuState? State { get; set; }
 
     /// <summary>
     /// Gets or sets the stop that the screen or title below belongs to.
