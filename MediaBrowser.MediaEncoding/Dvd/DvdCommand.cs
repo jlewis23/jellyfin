@@ -9,7 +9,9 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// </summary>
 /// <param name="Value">The instruction, first byte in the most significant bits.</param>
 /// <remarks>
-/// Bit positions follow libdvdnav: bit 63 is the most significant bit of the first byte.
+/// The meaning of the instructions, and the numbering of their bits, follow the decoder of libdvdnav by Martin Norbäck,
+/// Håkan Hjort and the dvdnav project (GPL-2.0-or-later, https://code.videolan.org/videolan/libdvdnav). Bit 63 is the most
+/// significant bit of the first byte.
 /// </remarks>
 internal readonly record struct DvdCommand(ulong Value)
 {

@@ -8,7 +8,8 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// The registers of the DVD-Video virtual machine, and the evaluation of its commands.
 /// </summary>
 /// <remarks>
-/// Counter mode isn't timed: a register set to count keeps the value it was given.
+/// This follows the decoder of libdvdnav, too: see <see cref="DvdCommand"/>. Counter mode isn't timed: a register set to
+/// count keeps the value it was given.
 /// </remarks>
 internal sealed class DvdRegisters
 {

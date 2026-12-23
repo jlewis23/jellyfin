@@ -9,7 +9,8 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// Runs a DVD-Video disc's navigation commands, moving from one <see cref="DvdStop"/> to the next.
 /// </summary>
 /// <remarks>
-/// This follows the behaviour of libdvdnav, with two simplifications: a title plays as one video, so commands
+/// This follows the behaviour of libdvdnav by Håkan Hjort, Rich Wareham and the dvdnav project (GPL-2.0-or-later,
+/// https://code.videolan.org/videolan/libdvdnav), with two simplifications: a title plays as one video, so commands
 /// between its cells don't run, and menu video without buttons, such as a transition, is skipped.
 /// </remarks>
 internal sealed class DvdVirtualMachine
