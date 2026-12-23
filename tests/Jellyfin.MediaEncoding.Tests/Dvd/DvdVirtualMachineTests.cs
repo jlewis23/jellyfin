@@ -223,6 +223,28 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Equal(TimeSpan.FromSeconds(75), stop.ResumePosition);
         }
 
+        [Theory]
+        [InlineData(Resume)]
+        [InlineData(JumpTitle2)]
+        [InlineData(Exit)]
+        public void CallMenu_DiscGoesElsewhere_ReturnsToLastMenu(ulong command)
+        {
+            // Discs can note that a logo plays, and only go on when they are asked for their menu.
+            var root = Chain([], Commands(0x20A4000100000002, command)); // if (g1 == 0) LinkPGCN 2
+            var menu = Chain([_still], post: Commands(SetRegister(1, 1), JumpTitle1));
+            var player = Player(Commands(JumpRootMenu), [root, menu], Chain([_video]), Chain([_video]));
+            var stop = player.Start();
+            Assert.Equal((DvdDomain.TitleSetMenu, 2), (stop.Domain, stop.ProgramChainNumber));
+            Assert.Equal((DvdDomain.Title, 1), (player.Activate(3, new DvdCommand(Tail)).Domain, player.Current.TitleNumber));
+
+            Assert.Same(stop, player.CallMenu(1, 1, TimeSpan.FromSeconds(5)));
+
+            // The disc has forgotten what the button did.
+            Assert.Equal(3, player.Button);
+            Assert.Equal(DvdDomain.TitleSetMenu, player.Activate(1, new DvdCommand(LinkProgramChain(1))).Domain);
+            Assert.Equal((DvdDomain.Title, 1), (player.Activate(3, new DvdCommand(Tail)).Domain, player.Current.TitleNumber));
+        }
+
         [Fact]
         public void CallMenu_NoMenus_KeepsPlaying()
         {

@@ -23,11 +23,11 @@ internal sealed class DvdVirtualMachine
 
     private readonly DvdDisc _disc;
     private readonly Func<long, DvdCell, bool> _hasButtons;
-    private readonly DvdRegisters _registers;
 
     // Menu cells already skipped since the last stop.
     private readonly HashSet<DvdCell> _skipped = new(ReferenceEqualityComparer.Instance);
 
+    private DvdRegisters _registers;
     private DvdDomain _domain = DvdDomain.Stopped;
     private int _titleSetNumber;
     private int _programChainNumber;
@@ -36,6 +36,7 @@ internal sealed class DvdVirtualMachine
     private DvdProgramChain? _programChain;
     private ResumePoint? _resume;
     private TimeSpan? _resumePosition;
+    private MenuPoint? _lastMenu;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DvdVirtualMachine"/> class.
@@ -107,6 +108,11 @@ internal sealed class DvdVirtualMachine
     public DvdStop Activate(int button, DvdCommand command)
     {
         _registers.Button = button;
+        if (Current.IsMenu)
+        {
+            _lastMenu = new MenuPoint(Current, _titleSetNumber, _program, new DvdRegisters(_registers));
+        }
+
         return _registers.Run([command]) is { } link ? Run(link) : Current;
     }
 
@@ -141,7 +147,8 @@ internal sealed class DvdVirtualMachine
     }
 
     /// <summary>
-    /// Leaves the playing title for a menu, as a remote control's menu button does.
+    /// Leaves the playing title for a menu, as a remote control's menu button does. If the disc doesn't go to one, this
+    /// goes back to the menu that the viewer came from.
     /// </summary>
     /// <param name="programChain">The program chain that was playing, from one.</param>
     /// <param name="cell">The cell of the title that was playing, from one.</param>
@@ -167,11 +174,31 @@ internal sealed class DvdVirtualMachine
             _domain = menuDomain;
             if (SetMenu(type))
             {
-                return Run(PlayProgramChain(1));
+                var stop = Run(PlayProgramChain(1));
+                return stop.IsMenu ? stop : ReturnToLastMenu() ?? stop;
             }
         }
 
         (_domain, _titleSetNumber, _programChainNumber, _programChain) = (domain, titleSetNumber, number, current);
+        return ReturnToLastMenu() ?? Current;
+    }
+
+    // Many discs only play on when they are asked for their menu during a logo before the movie, for example.
+    private DvdStop? ReturnToLastMenu()
+    {
+        if (_lastMenu is not { } menu)
+        {
+            return null;
+        }
+
+        _domain = menu.Stop.Domain;
+        _titleSetNumber = menu.TitleSetNumber;
+        _programChain = menu.Stop.ProgramChain;
+        _programChainNumber = menu.Stop.ProgramChainNumber;
+        _program = menu.Program;
+        _cell = menu.Stop.CellNumber;
+        _registers = new DvdRegisters(menu.Registers);
+        Current = menu.Stop;
         return Current;
     }
 
@@ -563,4 +590,7 @@ internal sealed class DvdVirtualMachine
     }
 
     private sealed record ResumePoint(int TitleSetNumber, int ProgramChain, int Cell, TimeSpan? Position, IReadOnlyList<int> Registers);
+
+    // A menu whose button the viewer has pressed, as it was then.
+    private sealed record MenuPoint(DvdStop Stop, int TitleSetNumber, int Program, DvdRegisters Registers);
 }

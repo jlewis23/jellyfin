@@ -229,7 +229,7 @@ public class DvdMenuManager : IDvdMenuManager
             }
         }
 
-        return player.Current.Domain is DvdDomain.DiscMenu or DvdDomain.TitleSetMenu;
+        return player.Current.IsMenu;
     }
 
     private static bool IsMenuWide(DvdMenuSession session)

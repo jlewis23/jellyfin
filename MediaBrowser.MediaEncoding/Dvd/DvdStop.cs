@@ -25,5 +25,7 @@ internal sealed record DvdStop(
 {
     public static DvdStop Stopped { get; } = new(DvdDomain.Stopped, 0, 0, 0, null, 0, 0, null);
 
+    public bool IsMenu => Domain is DvdDomain.DiscMenu or DvdDomain.TitleSetMenu;
+
     public DvdCell? Cell => ProgramChain is null || CellNumber < 1 || CellNumber > ProgramChain.Cells.Count ? null : ProgramChain.Cells[CellNumber - 1];
 }

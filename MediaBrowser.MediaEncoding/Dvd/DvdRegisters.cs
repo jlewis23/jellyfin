@@ -25,8 +25,8 @@ internal sealed class DvdRegisters
     // A looping command list would otherwise never end.
     private const int MaxCommands = 100_000;
 
-    private readonly ushort[] _general = new ushort[16];
-    private readonly ushort[] _system = new ushort[32];
+    private readonly ushort[] _general;
+    private readonly ushort[] _system;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DvdRegisters"/> class.
@@ -34,6 +34,8 @@ internal sealed class DvdRegisters
     /// <param name="settings">What discs can ask their player about.</param>
     public DvdRegisters(DiscPlayerSettings settings)
     {
+        _general = new ushort[16];
+        _system = new ushort[32];
         _system[MenuLanguage] = GetCode(settings.MenuLanguage.TwoLetterCode);
         _system[AudioTrack] = 15; // Audio track: none chosen
         _system[SubtitleTrack] = 62; // Subpicture track: none chosen
@@ -49,6 +51,17 @@ internal sealed class DvdRegisters
         _system[16] = GetCode(settings.AudioLanguage.TwoLetterCode); // Preferred audio language
         _system[18] = GetCode(settings.SubtitleLanguage.TwoLetterCode); // Preferred subtitle language
         _system[20] = (ushort)(1 << (settings.DvdRegion - 1)); // Regions, one bit for each
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DvdRegisters"/> class with the values of another one.
+    /// </summary>
+    /// <param name="other">The registers to copy.</param>
+    public DvdRegisters(DvdRegisters other)
+    {
+        _general = [.. other._general];
+        _system = [.. other._system];
+        IsSubtitleTrackSet = other.IsSubtitleTrackSet;
     }
 
     /// <summary>
