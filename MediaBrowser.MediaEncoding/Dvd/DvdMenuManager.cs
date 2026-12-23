@@ -366,11 +366,12 @@ public class DvdMenuManager : IDvdMenuManager
     }
 
     // Titles play with their video first, followed by their tracks.
-    private static int? GetStreamIndex(DvdTitleInfo title, bool isSubtitle, int? number)
+    private int? GetStreamIndex(DvdTitleInfo title, bool isSubtitle, int? number)
     {
-        for (var i = 0; i < title.Tracks.Count; i++)
+        var tracks = DvdConcatScript.GetTracks(title, _mediaEncoder.EncoderVersion);
+        for (var i = 0; i < tracks.Count; i++)
         {
-            if (title.Tracks[i].IsSubtitle == isSubtitle && title.Tracks[i].Number == number)
+            if (tracks[i].IsSubtitle == isSubtitle && tracks[i].Number == number)
             {
                 return i + 1;
             }

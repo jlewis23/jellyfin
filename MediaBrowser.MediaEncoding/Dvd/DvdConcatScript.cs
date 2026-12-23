@@ -26,20 +26,38 @@ internal static class DvdConcatScript
     // ffmpeg's subfile protocol reads the wrong data from parts of 2 GB and more.
     private const long MaxChunkSize = 1L << 30;
 
+    // Older versions don't know the lines that describe a track, and reject the whole script.
+    private static readonly Version _minDescriptionVersion = new(5, 0);
+
+    /// <summary>
+    /// Gets the tracks that a script lists for a title, which come after its video.
+    /// </summary>
+    /// <param name="title">The title.</param>
+    /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
+    /// <returns>All of the title's tracks, or only its sound if ffmpeg is too old to be told about subtitles.</returns>
+    public static IReadOnlyList<DvdTrackInfo> GetTracks(DvdTitleInfo title, Version? ffmpegVersion)
+        => CanDescribeTracks(ffmpegVersion) ? title.Tracks : title.Tracks.Where(t => !t.IsSubtitle).ToList();
+
     /// <summary>
     /// Writes the script for a title.
     /// </summary>
     /// <param name="path">The path of the disc image.</param>
     /// <param name="title">The title.</param>
     /// <param name="getLanguage">Turns a two-letter language code into the one to show.</param>
+    /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
     /// <returns>The script.</returns>
-    public static string Create(string path, DvdTitleInfo title, Func<string, string> getLanguage)
+    public static string Create(string path, DvdTitleInfo title, Func<string, string> getLanguage, Version? ffmpegVersion)
     {
         var script = new StringBuilder("ffconcat version 1.0\n");
         AppendStream(script, VideoStreamId);
-        foreach (var track in title.Tracks)
+        foreach (var track in GetTracks(title, ffmpegVersion))
         {
             AppendStream(script, track.StreamId);
+            if (!CanDescribeTracks(ffmpegVersion))
+            {
+                continue;
+            }
+
             if (track.IsSubtitle)
             {
                 script.Append("stream_codec dvd_subtitle\n");
@@ -91,6 +109,8 @@ internal static class DvdConcatScript
 
     private static void AppendStream(StringBuilder script, int id)
         => script.Append(CultureInfo.InvariantCulture, $"stream\nexact_stream_id 0x{id:x}\n");
+
+    private static bool CanDescribeTracks(Version? ffmpegVersion) => ffmpegVersion is null || ffmpegVersion >= _minDescriptionVersion;
 
     // The colours live in the IFO, not in the video. ffmpeg takes them in the form of a VobSub .idx header.
     private static string GetSubtitleHeader(DvdTitleInfo title)

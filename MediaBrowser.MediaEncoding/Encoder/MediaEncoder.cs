@@ -498,7 +498,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 var script = DvdConcatScript.Create(
                     inputFile,
                     dvdTitle,
-                    code => _localization.FindLanguageInfo(code)?.ThreeLetterISOLanguageName ?? code);
+                    code => _localization.FindLanguageInfo(code)?.ThreeLetterISOLanguageName ?? code,
+                    _ffmpegVersion);
                 return GetScriptArgument("dvd", script);
             }
 
@@ -1511,6 +1512,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                             "Title {Title} of DVD image {Path} interleaves several angles or versions; playback may show parts of the others",
                             title.TitleNumber,
                             path);
+                    }
+
+                    if (DvdConcatScript.GetTracks(title, _ffmpegVersion).Count < title.Tracks.Count)
+                    {
+                        _logger.LogWarning("The subtitles of DVD image {Path} need ffmpeg 5.0 or newer", path);
                     }
                 }
 
