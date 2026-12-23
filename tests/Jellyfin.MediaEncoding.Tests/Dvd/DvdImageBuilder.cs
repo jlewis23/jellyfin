@@ -43,7 +43,9 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             return spec;
         }
 
-        /// <summary>Gets the sector the title VOBs of a title set (counted from 1) start at.</summary>
+        /// <summary>Gets the sector the title VOBs of a title set start at.</summary>
+        /// <param name="titleSet">The title set's number, counted from 1.</param>
+        /// <returns>The sector.</returns>
         public long TitleVobSector(int titleSet) => IfoSector(titleSet) + _titleSets[titleSet - 1].TitleVobOffset;
 
         public byte[] Build()
