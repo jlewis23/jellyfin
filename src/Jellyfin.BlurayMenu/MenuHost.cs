@@ -100,6 +100,9 @@ internal sealed unsafe class MenuHost : IDisposable
     private uint _subtitleStream;
     private bool _hasSubtitles;
 
+    // When the picture that a clip has ended with makes way for what comes next.
+    private TimeSpan? _stillEnd;
+
     // When the video that was read last should play: libbluray's time, and the clock's.
     private double _videoStart;
     private TimeSpan? _clockStart;
@@ -187,7 +190,11 @@ internal sealed unsafe class MenuHost : IDisposable
             OpenMenu();
             SendPlaylist();
             SendOverlay();
-            if (!didRead)
+            if (didRead)
+            {
+                _stillEnd = null;
+            }
+            else
             {
                 Thread.Sleep(5);
             }
@@ -335,6 +342,7 @@ internal sealed unsafe class MenuHost : IDisposable
                 _isLeavingPlaylist = false;
                 _newPlaylistTime = _clock.Elapsed;
                 _clockStart = null;
+                _stillEnd = null;
                 break;
             case EventAudioStream:
                 _audioStream = bdEvent.Value;
@@ -352,6 +360,10 @@ internal sealed unsafe class MenuHost : IDisposable
                 }
 
                 _clockStart = null;
+                _stillEnd = null;
+                break;
+            case EventStillTime when bdEvent.Value > 0:
+                HoldStill(TimeSpan.FromSeconds(bdEvent.Value));
                 break;
             case EventError:
                 Fail("The disc's menu stopped working.");
@@ -359,6 +371,19 @@ internal sealed unsafe class MenuHost : IDisposable
             case EventEncrypted:
                 Fail("The disc is encrypted.");
                 break;
+        }
+    }
+
+    // Some clips, such as warnings, end with a picture that stays for a while. libbluray says so again each time it is asked
+    // for more. A still without a time is for the disc's program to end.
+    private void HoldStill(TimeSpan time)
+    {
+        _stillEnd ??= _clock.Elapsed + time;
+        if (_isLeavingPlaylist || _clock.Elapsed >= _stillEnd)
+        {
+            _stillEnd = null;
+            _clockStart = null;
+            _ = LibBluray.ReadSkipStill(_bd);
         }
     }
 

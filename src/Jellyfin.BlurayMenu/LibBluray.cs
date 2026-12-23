@@ -26,6 +26,7 @@ internal static unsafe partial class LibBluray
     public const uint EventSubtitleStream = 13;
     public const uint EventSubtitles = 17;
     public const uint EventSeek = 24;
+    public const uint EventStillTime = 26;
 
     public const byte OverlayInit = 0;
     public const byte OverlayClose = 1;
@@ -95,6 +96,11 @@ internal static unsafe partial class LibBluray
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int ReadExt(nint bd, byte* buffer, int length, Event* bdEvent);
+
+    [LibraryImport(Library, EntryPoint = "bd_read_skip_still")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int ReadSkipStill(nint bd);
 
     [LibraryImport(Library, EntryPoint = "bd_get_event")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
