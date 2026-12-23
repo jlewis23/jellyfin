@@ -31,7 +31,8 @@ internal sealed class BlurayMenuSession : IDisposable
 
     private readonly Lock _lock = new();
     private Channel<byte[]>? _updates;
-    private byte[]? _video;
+    private DateTime? _idleSince = DateTime.UtcNow;
+    private byte[]? _shown;
     private int _version;
     private bool _isDisposed;
 
@@ -80,7 +81,19 @@ internal sealed class BlurayMenuSession : IDisposable
 
     public DateTime StartTime { get; } = DateTime.UtcNow;
 
-    public bool IsConnected => _updates is not null;
+    /// <summary>
+    /// Gets since when no app has been connected, or <c>null</c> if one is.
+    /// </summary>
+    public DateTime? IdleSince
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _idleSince;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets the disc's movie, which takes a moment to look up.
@@ -142,6 +155,13 @@ internal sealed class BlurayMenuSession : IDisposable
     public int StartPlaylist() => Interlocked.Increment(ref _version);
 
     /// <summary>
+    /// Finds out whether the menu went on from a playlist already.
+    /// </summary>
+    /// <param name="version">The playlist's version, or <c>null</c> for whichever is showing.</param>
+    /// <returns><c>true</c> if another playlist came after it.</returns>
+    public bool HasGoneOnFrom(int? version) => version.HasValue && version != Volatile.Read(ref _version);
+
+    /// <summary>
     /// Has the app show a playlist, unless the menu went on to yet another one meanwhile.
     /// </summary>
     /// <param name="version">The playlist's version.</param>
@@ -160,13 +180,30 @@ internal sealed class BlurayMenuSession : IDisposable
 
             Source = source;
             IsDecoy = isDecoy;
-            _video = CreateMessage('V', update);
-            Publish(_video);
+            _shown = CreateMessage('V', update);
+            Publish(_shown);
         }
 
         if (isTitle)
         {
             Send("pause");
+        }
+    }
+
+    /// <summary>
+    /// Tells the app that a playlist can't be shown, unless the menu went on to another one meanwhile.
+    /// </summary>
+    /// <param name="version">The playlist's version.</param>
+    /// <param name="reason">The reason.</param>
+    public void ShowError(int version, string reason)
+    {
+        lock (_lock)
+        {
+            if (version == _version)
+            {
+                _shown = CreateMessage('E', Encoding.UTF8.GetBytes(reason));
+                Publish(_shown);
+            }
         }
     }
 
@@ -204,9 +241,10 @@ internal sealed class BlurayMenuSession : IDisposable
 
             _updates?.Writer.TryComplete();
             _updates = updates;
-            if (_video is not null)
+            _idleSince = null;
+            if (_shown is not null)
             {
-                updates.Writer.TryWrite(_video);
+                updates.Writer.TryWrite(_shown);
             }
         }
 
@@ -251,6 +289,7 @@ internal sealed class BlurayMenuSession : IDisposable
                 if (_updates == updates)
                 {
                     _updates = null;
+                    _idleSince = DateTime.UtcNow;
                 }
             }
         }

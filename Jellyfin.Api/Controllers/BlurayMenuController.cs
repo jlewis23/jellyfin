@@ -76,7 +76,9 @@ public class BlurayMenuController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task GetBlurayMenuUpdates([FromRoute, Required] string sessionId, CancellationToken cancellationToken)
     {
+        // The menu has to react right away, so neither the server nor a proxy such as nginx may wait for more.
         HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        Response.Headers["X-Accel-Buffering"] = "no";
         Response.ContentType = MediaTypeNames.Application.Octet;
         Response.Headers.CacheControl = "no-store";
         if (!await _blurayMenuManager.StreamUpdates(sessionId, User.GetUserId(), Response.Body, cancellationToken).ConfigureAwait(false))
@@ -103,19 +105,21 @@ public class BlurayMenuController : BaseJellyfinApiController
     /// Reports that a title a Blu-ray menu started has played to its end.
     /// </summary>
     /// <param name="sessionId">The menu session id.</param>
+    /// <param name="number">Optional. The title's number, so that a request that arrives twice counts once.</param>
     /// <response code="204">Menu continued.</response>
     /// <response code="404">Menu session not found.</response>
     /// <returns>A <see cref="NoContentResult"/>, or a <see cref="NotFoundResult"/>.</returns>
     [HttpPost("BlurayMenus/{sessionId}/TitleEnded")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult EndBlurayTitle([FromRoute, Required] string sessionId)
-        => _blurayMenuManager.EndTitle(sessionId, User.GetUserId()) ? NoContent() : NotFound();
+    public ActionResult EndBlurayTitle([FromRoute, Required] string sessionId, [FromQuery] int? number)
+        => _blurayMenuManager.EndTitle(sessionId, User.GetUserId(), number) ? NoContent() : NotFound();
 
     /// <summary>
     /// Leaves the title a Blu-ray menu started for the menu.
     /// </summary>
     /// <param name="sessionId">The menu session id.</param>
+    /// <param name="number">Optional. The title's number, so that a request that arrives twice counts once.</param>
     /// <param name="positionTicks">Optional. Where the viewer left the title, in ticks, for menus that can resume it.</param>
     /// <response code="204">Menu called.</response>
     /// <response code="404">Menu session not found.</response>
@@ -123,8 +127,8 @@ public class BlurayMenuController : BaseJellyfinApiController
     [HttpPost("BlurayMenus/{sessionId}/Menu")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult CallBlurayMenu([FromRoute, Required] string sessionId, [FromQuery] long? positionTicks)
-        => _blurayMenuManager.CallMenu(sessionId, User.GetUserId(), positionTicks is { } ticks ? TimeSpan.FromTicks(ticks) : null) ? NoContent() : NotFound();
+    public ActionResult CallBlurayMenu([FromRoute, Required] string sessionId, [FromQuery] int? number, [FromQuery] long? positionTicks)
+        => _blurayMenuManager.CallMenu(sessionId, User.GetUserId(), number, positionTicks is { } ticks ? TimeSpan.FromTicks(ticks) : null) ? NoContent() : NotFound();
 
     /// <summary>
     /// Ends a Blu-ray menu.

@@ -6,6 +6,12 @@ namespace MediaBrowser.Model.MediaInfo;
 public class BlurayMenuVideo
 {
     /// <summary>
+    /// Gets or sets a number that goes up with each video that the menu shows. An app that connects again gets the
+    /// current video once more, with the same number.
+    /// </summary>
+    public int Number { get; set; }
+
+    /// <summary>
     /// Gets or sets the media source.
     /// </summary>
     public required string MediaSourceId { get; set; }

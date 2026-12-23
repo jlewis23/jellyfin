@@ -35,7 +35,15 @@ internal sealed class AppContainerProcess : IDisposable
     private readonly SafeFileHandle _job;
     private readonly SafeFileHandle _process;
 
-    private AppContainerProcess(SafeFileHandle job, SafeFileHandle process, Stream input, Stream output, Stream errors)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AppContainerProcess"/> class.
+    /// </summary>
+    /// <param name="job">The job that the process is in.</param>
+    /// <param name="process">The process.</param>
+    /// <param name="input">What the process reads from.</param>
+    /// <param name="output">What the process writes to.</param>
+    /// <param name="errors">What the process writes errors to.</param>
+    internal AppContainerProcess(SafeFileHandle job, SafeFileHandle process, Stream input, Stream output, Stream errors)
     {
         _job = job;
         _process = process;

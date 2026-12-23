@@ -37,8 +37,9 @@ public interface IBlurayMenuManager
     /// Each message is a letter, the content's length as a 32-bit little-endian number, and the content.
     /// <c>S</c> gives the width and height of the menu's graphics, which start out transparent, and <c>O</c> the left
     /// and top edge of an area that changed and its new picture as PNG, all as 16-bit numbers. <c>V</c> gives the
-    /// video to show, a <see cref="BlurayMenuVideo"/> as JSON. <c>E</c> says why the menu stopped. <c>K</c> means
-    /// nothing, and keeps the connection open.
+    /// video to show, a <see cref="BlurayMenuVideo"/> as JSON. <c>E</c> says why the menu stopped, or why it can't show
+    /// a video. <c>K</c> means nothing, and keeps the connection open. An app that lost its connection can call this
+    /// again within half a minute.
     /// </remarks>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
@@ -61,17 +62,19 @@ public interface IBlurayMenuManager
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="number">The title's number. Does nothing if the menu has gone on from there already.</param>
     /// <returns>Whether there was such a session.</returns>
-    bool EndTitle(string sessionId, Guid userId);
+    bool EndTitle(string sessionId, Guid userId, int? number);
 
     /// <summary>
     /// Leaves the playing title for the menu.
     /// </summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="userId">The user.</param>
+    /// <param name="number">The title's number. Does nothing if the menu has gone on from there already.</param>
     /// <param name="position">Where the viewer left the title, for menus that can resume it.</param>
     /// <returns>Whether there was such a session.</returns>
-    bool CallMenu(string sessionId, Guid userId, TimeSpan? position);
+    bool CallMenu(string sessionId, Guid userId, int? number, TimeSpan? position);
 
     /// <summary>
     /// Ends a menu.

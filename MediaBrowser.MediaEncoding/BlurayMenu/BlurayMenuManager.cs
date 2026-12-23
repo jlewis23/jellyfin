@@ -225,11 +225,12 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         => Send(sessionId, userId, string.Create(CultureInfo.InvariantCulture, $"key {(int)key}"));
 
     /// <inheritdoc />
-    public bool EndTitle(string sessionId, Guid userId) => Send(sessionId, userId, "end");
+    public bool EndTitle(string sessionId, Guid userId, int? number)
+        => HasGoneOn(sessionId, userId, number) || Send(sessionId, userId, "end");
 
     /// <inheritdoc />
-    public bool CallMenu(string sessionId, Guid userId, TimeSpan? position)
-        => Send(
+    public bool CallMenu(string sessionId, Guid userId, int? number, TimeSpan? position)
+        => HasGoneOn(sessionId, userId, number) || Send(
             sessionId,
             userId,
             position >= TimeSpan.Zero && GetSession(sessionId, userId) is { IsDecoy: false }
@@ -338,6 +339,10 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     private BlurayMenuSession? GetSession(string sessionId, Guid userId)
         => _sessions.TryGetValue(sessionId, out var session) && session.UserId.Equals(userId) ? session : null;
+
+    // An app that got no answer asks again.
+    private bool HasGoneOn(string sessionId, Guid userId, int? number)
+        => GetSession(sessionId, userId) is { } session && session.HasGoneOnFrom(number);
 
     private bool Send(string sessionId, Guid userId, string command)
     {
@@ -494,9 +499,9 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         try
         {
             var playlist = session.Playlists.GetOrAdd(number, n => _blurayExaminer.GetPlaylistInfo(session.Path, n));
-            var movie = await session.Movie.ConfigureAwait(false);
-            var isMovie = IsMovie(playlist, movie);
-            var isDecoy = isMovie && !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase);
+            var movie = await GetMovie(session).ConfigureAwait(false);
+            var isMovie = movie is not null && IsMovie(playlist, movie);
+            var isDecoy = isMovie && !string.Equals(playlist.PlaylistName, movie!.PlaylistName, StringComparison.OrdinalIgnoreCase);
             if (isDecoy)
             {
                 // Its position means nothing in the movie.
@@ -511,8 +516,8 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             var streams = source?.MediaStreams ?? session.MovieStreams;
 
             // Decoys can list their tracks in another order, but the disc means the movie's.
-            var tracks = isMovie ? movie : playlist;
-            var runTimeTicks = (isMovie ? movie : playlist).RunTimeTicks ?? 0;
+            var tracks = isMovie ? movie! : playlist;
+            var runTimeTicks = (isMovie ? movie! : playlist).RunTimeTicks ?? 0;
 
             // Title 0 is the menu. Anything else plays by itself, unless the disc shows graphics over it.
             var isTitle = isMovie || (title != 0 && !hasGraphics && !playlist.HasLoops && runTimeTicks >= _minTitleLength.Ticks);
@@ -526,6 +531,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 isTitle);
             var update = JsonSerializer.SerializeToUtf8Bytes(new BlurayMenuVideo
             {
+                Number = version,
                 MediaSourceId = source?.Id ?? session.VideoId.ToString("N", CultureInfo.InvariantCulture),
                 RunTimeTicks = runTimeTicks,
                 StartPositionTicks = position.Ticks,
@@ -539,6 +545,21 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Could not show playlist {Playlist} of Blu-ray image {Path}", number, session.Path);
+            session.ShowError(version, "The disc's video can't be read.");
+        }
+    }
+
+    // If it can't be found, the disc can still play it like any other title.
+    private async Task<BlurayDiscInfo?> GetMovie(BlurayMenuSession session)
+    {
+        try
+        {
+            return await session.Movie.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not find the movie of Blu-ray image {Path}", session.Path);
+            return null;
         }
     }
 
@@ -589,8 +610,9 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
     private async Task CloseWhenAbandoned(BlurayMenuSession session)
     {
+        var idleSince = session.IdleSince;
         await Task.Delay(_reconnectTime).ConfigureAwait(false);
-        if (!session.IsConnected)
+        if (idleSince.HasValue && session.IdleSince == idleSince)
         {
             Close(session);
         }
