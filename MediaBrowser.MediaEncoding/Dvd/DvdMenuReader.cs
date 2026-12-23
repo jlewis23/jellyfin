@@ -24,11 +24,12 @@ internal static class DvdMenuReader
 
     private const int HighlightInfo = Pci + 0x60;
 
-    // Transitions can have a button of a pixel or two, which lets the enter key skip them.
-    private const int MinVisibleSize = 8;
+    private const int MinVisibleSize = 3;
+
+    private const int EndlessStill = 255;
 
     /// <summary>
-    /// Tells whether a menu cell shows buttons that are big enough to see.
+    /// Tells whether a menu cell shows buttons to choose from.
     /// </summary>
     /// <param name="image">The disc image.</param>
     /// <param name="vobSector">The image sector that the cell's sectors count from.</param>
@@ -37,7 +38,14 @@ internal static class DvdMenuReader
     public static bool HasButtons(Stream image, long vobSector, DvdCell cell)
         => ReadPacks(image, vobSector, cell).Any(p => IsNavigationPack(p.Data)
             && ParseHighlight(p.Data, false) is { } highlight
-            && highlight.Buttons.Any(b => b.Right - b.Left >= MinVisibleSize && b.Bottom - b.Top >= MinVisibleSize));
+            && (cell.StillTime == EndlessStill || HasVisibleButtons(highlight.Buttons)));
+
+    // Transitions between menus can have a button that lets the enter key skip them. Nobody is meant to see it, so it is
+    // only a pixel or two wide or high. The buttons of a menu can be as thin, such as lines under its text, but then
+    // there are several.
+    private static bool HasVisibleButtons(IReadOnlyList<DvdButton> buttons)
+        => buttons.Count > 1
+            || buttons.Any(b => b.Right - b.Left + 1 >= MinVisibleSize && b.Bottom - b.Top + 1 >= MinVisibleSize);
 
     /// <summary>
     /// Reads what a menu cell shows.

@@ -117,14 +117,18 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Theory]
-        [InlineData(2, 2, 3, 3, false)]
-        [InlineData(0, 0, 719, 1, false)]
-        [InlineData(388, 262, 528, 308, true)]
-        public void HasButtons_OnlyCountsVisibleOnes(int left, int top, int right, int bottom, bool expected)
+        [InlineData(0, false, 2, 2, 3, 3)] // Lets the enter key skip a transition
+        [InlineData(0, false, 0, 0, 719, 1)]
+        [InlineData(0, true, 388, 262, 528, 308)]
+        [InlineData(0, true, 100, 200, 249, 203)] // A line under a menu's text
+        [InlineData(0, true, 100, 200, 249, 201, 100, 240, 249, 241)]
+        [InlineData(255, true, 2, 2, 3, 3)] // Waits until a button is pressed
+        public void HasButtons_LeavesOutTransitions(int stillTime, bool expected, params int[] sides)
         {
-            using var image = Image(NavigationPack(900, (0, left, top, right, bottom)), new byte[SectorSize], new byte[SectorSize]);
+            var buttons = sides.Chunk(4).Select(b => (0, b[0], b[1], b[2], b[3])).ToArray();
+            using var image = Image(NavigationPack(900, buttons), new byte[SectorSize], new byte[SectorSize]);
 
-            Assert.Equal(expected, DvdMenuReader.HasButtons(image, 0, _cell));
+            Assert.Equal(expected, DvdMenuReader.HasButtons(image, 0, _cell with { StillTime = stillTime }));
         }
 
         [Fact]
