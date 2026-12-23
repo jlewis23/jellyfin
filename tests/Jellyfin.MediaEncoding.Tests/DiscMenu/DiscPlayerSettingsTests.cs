@@ -22,8 +22,15 @@ public class DiscPlayerSettingsTests
         new("English", "English", "en", ["eng"]),
         new("German", "German", "de", ["deu", "ger"]),
         new("French", "French", "fr", ["fra", "fre"]),
+        new("fr-ca", "French (Canada)", "fr-ca", ["frc"]),
+        new("Swiss German", "Swiss German", string.Empty, ["gsw"]),
         new("Japanese", "Japanese", "ja", ["jpn"]),
-        new("Portuguese (Brazil)", "Portuguese (Brazil)", "pt-br", ["pt-br", "por"])
+        new("Norwegian (Nynorsk)", "Norwegian (Nynorsk)", "nn", ["nno"]),
+        new("Norwegian (Bokmal)", "Norwegian (Bokmal)", "nb", ["nob"]),
+        new("Norwegian", "Norwegian", "no", ["nor"]),
+        new("pt-br", "Portuguese (Brazil)", "pt-br", ["pt-br", "por"]),
+        new("Chinese", "Chinese", "zh", ["zho", "chi"]),
+        new("Chinese (Bilingual)", "Chinese (Bilingual)", "ze", ["ze", "zho", "chi"])
     ];
 
     [Fact]
@@ -55,9 +62,18 @@ public class DiscPlayerSettingsTests
     [InlineData("en-us", "en", "eng")]
     [InlineData("de-CH", "de", "deu")]
     [InlineData("pt-br", "pt", "por")]
+    [InlineData("fr-ca", "fr", "fra")]
+    [InlineData("gsw", "de", "deu")]
+    [InlineData("nb", "no", "nor")]
+    [InlineData("nn", "no", "nor")]
+    [InlineData("ze", "zh", "zho")]
     [InlineData("tlh", "en", "eng")]
-    public void Create_RegionalLanguage_FindsWhatDiscsKnow(string language, string twoLetterCode, string threeLetterCode)
+    public void Create_LanguageVariant_FindsWhatDiscsKnow(string language, string twoLetterCode, string threeLetterCode)
         => Assert.Equal(new DiscLanguage(twoLetterCode, threeLetterCode), Create(language, null, null).MenuLanguage);
+
+    [Fact]
+    public void Create_ViewerPrefersVariants_FindsWhatDiscsKnow()
+        => Assert.Equal((_german, _french, new DiscLanguage("no", "nor")), GetLanguages(Create("de", "frc", "nob")));
 
     [Fact]
     public void Create_ApiKey_HasNoUserToLookUp()

@@ -136,6 +136,18 @@ internal sealed class DiscPlayerSettings
 
         // Regional variants are listed under codes such as "pt-br", if at all.
         var culture = localizationManager.FindLanguageInfo(language) ?? localizationManager.FindLanguageInfo(language.Split('-')[0]);
+
+        // Discs know these languages, but not their variants: Canadian French, Swiss German, Nynorsk and Bokmal, and
+        // bilingual Chinese.
+        culture = culture?.ThreeLetterISOLanguageName switch
+        {
+            "frc" => localizationManager.FindLanguageInfo("fr"),
+            "gsw" => localizationManager.FindLanguageInfo("de"),
+            "nno" or "nob" => localizationManager.FindLanguageInfo("no"),
+            "ze" => localizationManager.FindLanguageInfo("zh"),
+            _ => culture
+        };
+
         return culture?.ThreeLetterISOLanguageNames.FirstOrDefault(n => n.Length == 3) is { } threeLetterCode
             ? new DiscLanguage(
                 culture.TwoLetterISOLanguageName.Length >= 2 ? culture.TwoLetterISOLanguageName[..2] : DiscLanguage.English.TwoLetterCode,
