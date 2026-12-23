@@ -287,17 +287,13 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             return true;
         }
 
-        if (playlist.ImageClips is not { Count: > 0 } clips
-            || movie.ImageClips is not { Count: > 1 } movieClips
-            || playlist.HasLoops
-            || playlist.RunTimeTicks < movie.RunTimeTicks * MinDecoyLength)
+        if (movie.ClipNames.Count < 2 || playlist.HasLoops || playlist.RunTimeTicks < movie.RunTimeTicks * MinDecoyLength)
         {
             return false;
         }
 
         // The same clips in the same order would be the movie too, but other clips are another cut of it.
-        var starts = clips.Select(c => c.Ranges[0].Start).ToHashSet();
-        return movieClips.All(c => starts.Contains(c.Ranges[0].Start));
+        return movie.ClipNames.All(playlist.ClipNames.Contains);
     }
 
     /// <summary>
@@ -309,7 +305,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     /// <returns><c>true</c> if it plays the clips in another order.</returns>
     internal static bool IsDecoy(BlurayDiscInfo playlist, BlurayDiscInfo movie)
         => !string.Equals(playlist.PlaylistName, movie.PlaylistName, StringComparison.OrdinalIgnoreCase)
-            && !playlist.ImageClips.Select(c => c.Ranges[0].Start).SequenceEqual(movie.ImageClips.Select(c => c.Ranges[0].Start));
+            && !playlist.ClipNames.SequenceEqual(movie.ClipNames);
 
     /// <summary>
     /// Finds a track that the disc chose among those that ffmpeg found.

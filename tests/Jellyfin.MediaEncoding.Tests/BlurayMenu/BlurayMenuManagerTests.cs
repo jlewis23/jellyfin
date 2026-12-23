@@ -153,6 +153,6 @@ public class BlurayMenuManagerTests
         {
             PlaylistName = name,
             RunTimeTicks = TimeSpan.FromMinutes(30 * clips.Length).Ticks,
-            ImageClips = clips.Select(c => new BlurayImageClip([(c * 1000L, (c * 1000L) + 500)], TimeSpan.FromMinutes(30), null, null)).ToList()
+            ClipNames = clips.Select(c => $"{c:D5}.M2TS").ToList()
         };
 }

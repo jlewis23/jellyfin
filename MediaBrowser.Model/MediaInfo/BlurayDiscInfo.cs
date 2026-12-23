@@ -53,6 +53,12 @@ public class BlurayDiscInfo
     public double[] Chapters { get; set; }
 
     /// <summary>
+    /// Gets or sets the names of the playlist's clips, in the order in which it plays them.
+    /// </summary>
+    /// <value>The names of the clips.</value>
+    public IReadOnlyList<string> ClipNames { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets where a disc image (.iso) holds the playlist's clips.
     /// </summary>
     /// <value>The clips, or none if they can't be played straight from the image.</value>

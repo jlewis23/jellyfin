@@ -183,6 +183,7 @@ public class BdInfoExaminer : IBlurayExaminer
         outputStream.PlaylistPids = playlist.PlaylistStreams.Keys.Select(pid => (int)pid).ToList();
 
         outputStream.PlaylistName = playlist.Name;
+        outputStream.ClipNames = playlist.StreamClips.Where(c => c.AngleIndex == 0).Select(c => c.Name).ToList();
 
         if (isDiscImage)
         {

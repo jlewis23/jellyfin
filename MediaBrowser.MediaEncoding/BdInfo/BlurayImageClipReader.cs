@@ -16,6 +16,10 @@ internal static class BlurayImageClipReader
 {
     private const int SectorSize = 2048;
 
+    // Clips come in units of 32 packets. Each packet starts with its arrival time in four bytes, and a sync byte.
+    private const int UnitSize = 6144;
+    private const int PacketSize = 192;
+
     // Playlists and clips measure time at 45 kHz, and rarely agree to the last tick.
     private static readonly TimeSpan _tolerance = TimeSpan.FromSeconds(0.1);
 
@@ -41,8 +45,15 @@ internal static class BlurayImageClipReader
             var name = Path.GetFileNameWithoutExtension(clip.Name);
             if (!ranges.TryGetValue(name, out var clipRanges))
             {
-                using var stream = reader.OpenFile($@"BDMV\STREAM\{name}.m2ts", FileMode.Open, FileAccess.Read);
-                clipRanges = GetRanges(stream, image);
+                clipRanges = ReadClip(
+                    () => reader.OpenFile($@"BDMV\STREAM\{name}.m2ts", FileMode.Open, FileAccess.Read),
+                    file => GetRanges(file, image));
+                if (clipRanges is null)
+                {
+                    // libbluray can still play it.
+                    return [];
+                }
+
                 ranges[name] = clipRanges;
             }
 
@@ -70,6 +81,45 @@ internal static class BlurayImageClipReader
             .ToList();
 
     /// <summary>
+    /// Reads something from a clip, unless it is in more parts than DiscUtils can handle.
+    /// </summary>
+    /// <remarks>
+    /// DiscUtils only knows as many parts of a file as fit into the file's entry, which is about a hundred. The movies
+    /// of 3D discs have thousands, since each part is followed by the same scene for the other eye.
+    /// </remarks>
+    /// <typeparam name="T">The type of what to read.</typeparam>
+    /// <param name="openClip">Opens the clip.</param>
+    /// <param name="read">Reads from the clip.</param>
+    /// <returns>What was read, or <c>null</c> if the clip can't be read to its end.</returns>
+    internal static T? ReadClip<T>(Func<Stream> openClip, Func<Stream, T?> read)
+    {
+        try
+        {
+            using var clip = openClip();
+            return EndsWithVideo(clip) ? read(clip) : default;
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or not IOException)
+        {
+            // How DiscUtils fails depends on the length of the clip and the kind of image.
+            return default;
+        }
+    }
+
+    // After the last part that it knows, DiscUtils can also read something else.
+    private static bool EndsWithVideo(Stream clip)
+    {
+        if (clip.Length < UnitSize)
+        {
+            return false;
+        }
+
+        var unit = new byte[UnitSize];
+        clip.Position = (clip.Length / UnitSize * UnitSize) - UnitSize;
+        clip.ReadExactly(unit);
+        return unit.Chunk(PacketSize).All(p => p[4] == 0x47);
+    }
+
+    /// <summary>
     /// Finds where an image stores a file.
     /// </summary>
     /// <param name="file">The file, opened from the image.</param>
@@ -91,8 +141,8 @@ internal static class BlurayImageClipReader
             return image.LastReadPosition;
         }
 
-        // Files are stored in long runs of sectors. If both ends of a stretch lie as far apart in the image as
-        // in the file, it is one run. Otherwise look at each half.
+        // Files are stored in long runs of sectors, one after the other. If both ends of a stretch lie as far apart in
+        // the image as in the file, it is one run. Otherwise look at each half.
         void Add(long first, long firstPosition, long last, long lastPosition)
         {
             if (lastPosition - firstPosition == last - first)

@@ -30,6 +30,33 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
                 BlurayImageClipReader.GetRanges(file, image));
         }
 
+        [Theory]
+        [InlineData(0, null)]
+        [InlineData(2 * SectorSize, null)]
+        [InlineData(3 * SectorSize, 3L * SectorSize)]
+        [InlineData(6 * SectorSize, null)] // Goes on with something else
+        public void ReadClip_NeedsVideoAtTheEnd(int length, long? expected)
+        {
+            var clip = new byte[length];
+            for (var i = 4; i < Math.Min(length, 3 * SectorSize); i += 192)
+            {
+                clip[i] = 0x47;
+            }
+
+            Assert.Equal(expected, BlurayImageClipReader.ReadClip<long?>(() => new MemoryStream(clip), c => c.Length));
+        }
+
+        [Theory]
+        [InlineData(typeof(NotImplementedException))]
+        [InlineData(typeof(NullReferenceException))]
+        [InlineData(typeof(EndOfStreamException))]
+        public void ReadClip_TooManyParts_ReturnsNull(Type exception)
+            => Assert.Null(BlurayImageClipReader.ReadClip<string>(() => throw (Exception)Activator.CreateInstance(exception)!, _ => "read"));
+
+        [Fact]
+        public void ReadClip_ImageCannotBeRead_Throws()
+            => Assert.Throws<IOException>(() => BlurayImageClipReader.ReadClip<string>(() => throw new IOException(), _ => "read"));
+
         [Fact]
         public void Create_WritesClipsInOrder()
         {

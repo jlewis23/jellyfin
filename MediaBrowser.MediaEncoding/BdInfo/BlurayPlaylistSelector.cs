@@ -50,11 +50,7 @@ internal static class BlurayPlaylistSelector
             .ToDictionary(c => c.Name, c => c.StreamFile, StringComparer.Ordinal);
         var best = SelectOrder(
             candidates.ConvertAll(p => (IReadOnlyList<string>)GetClips(p).Select(c => c.Name).ToList()),
-            name =>
-            {
-                using var stream = clips[name].FileInfo.OpenRead();
-                return TrueHdClock.Read(stream, pid.Value);
-            });
+            name => BlurayImageClipReader.ReadClip(clips[name].FileInfo.OpenRead, clip => TrueHdClock.Read(clip, pid.Value)));
         return candidates[best ?? 0];
     }
 
