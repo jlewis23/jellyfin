@@ -131,6 +131,36 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             Assert.Equal("-playlist 1", _encoder.GetDiscImageInputOptions(BlurayImage()));
         }
 
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(2, true)] // Ends early
+        [InlineData(3, true)] // Isn't in the first clip
+        [InlineData(9, false)]
+        public void NeedsSilence_BlurayTrackHasGap_ReturnsTrue(int streamIndex, bool expected)
+        {
+            var first = DiscTrackEndsTests.CreateBlurayClip(10, (0x1100, 10), (0x1101, 10));
+            var second = DiscTrackEndsTests.CreateBlurayClip(10, (0x1100, 10), (0x1101, 5), (0x1102, 10));
+            File.WriteAllBytes(_imagePath, [.. first, .. second]);
+            _examiner.Setup(e => e.GetDiscInfo(_imagePath)).Returns(new BlurayDiscInfo
+            {
+                PlaylistName = "00001.MPLS",
+                StreamPids = [0x1011, 0x1100, 0x1101, 0x1102],
+                ImageClips =
+                [
+                    new BlurayImageClip([(0, first.Length)], TimeSpan.FromSeconds(10), null, null) { StreamPids = [0x1011, 0x1100, 0x1101] },
+                    new BlurayImageClip([(first.Length, first.Length + second.Length)], TimeSpan.FromSeconds(10), null, null) { StreamPids = [0x1011, 0x1100, 0x1101, 0x1102] }
+                ]
+            });
+
+            Assert.Equal(expected, _encoder.NeedsSilence(BlurayImage(), new MediaStream { Type = MediaStreamType.Audio, Index = streamIndex }));
+        }
+
+        [Fact]
+        public void NeedsSilence_OtherFile_ReturnsFalse()
+            => Assert.False(_encoder.NeedsSilence(
+                new MediaSourceInfo { Path = _imagePath, Protocol = MediaProtocol.File, VideoType = VideoType.VideoFile },
+                new MediaStream { Type = MediaStreamType.Audio, Index = 1 }));
+
         [Fact]
         public void GetDiscImageInputOptions_NoPlaylistFound_LetsFfmpegChoose()
         {

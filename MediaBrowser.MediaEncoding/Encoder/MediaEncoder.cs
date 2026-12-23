@@ -76,6 +76,9 @@ namespace MediaBrowser.MediaEncoding.Encoder
         // Likewise the main title of each DVD image.
         private readonly ConcurrentDictionary<(string Path, int? TitleNumber), (DateTime LastWriteTimeUtc, long Length, DvdTitleInfo Title)> _dvdImageTitles = new();
 
+        // The tracks that last until the end of a disc image's title, by the script that plays it.
+        private readonly ConcurrentDictionary<string, IReadOnlySet<int>> _discImageTracksAtEnd = new();
+
         // MediaEncoder is registered as a Singleton
         private readonly JsonSerializerOptions _jsonSerializerOptions;
 
@@ -1399,6 +1402,50 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 : string.Empty;
         }
 
+        /// <inheritdoc />
+        public bool NeedsSilence(MediaSourceInfo mediaSource, MediaStream audioStream)
+        {
+            var title = GetDvdImageTitle(mediaSource);
+            var playlist = GetBlurayImagePlaylist(mediaSource);
+            if (title is null && !(playlist?.ImageClips?.Count > 0))
+            {
+                return false;
+            }
+
+            // A DVD title's video comes before its tracks.
+            var track = title is null
+                ? playlist.StreamPids.ElementAtOrDefault(audioStream.Index)
+                : DvdConcatScript.GetTracks(title, _ffmpegVersion).ElementAtOrDefault(audioStream.Index - 1)?.StreamId ?? 0;
+            if (track == 0)
+            {
+                return false;
+            }
+
+            if (title is null && playlist.ImageClips.Any(c => !c.StreamPids.Contains(track)))
+            {
+                return true;
+            }
+
+            try
+            {
+                var tracksAtEnd = _discImageTracksAtEnd.GetOrAdd(
+                    GetInputArgument(mediaSource.Path, mediaSource),
+                    _ =>
+                    {
+                        using var image = OpenDiscImage(mediaSource.Path);
+                        return title is null ? DiscTrackEnds.Find(image, playlist.ImageClips) : DiscTrackEnds.Find(image, title);
+                    });
+                return !tracksAtEnd.Contains(track);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not read the end of disc image {Path}", mediaSource.Path);
+                return false;
+            }
+        }
+
+        private static FileStream OpenDiscImage(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
+
         /// <summary>
         /// Gets the playlist Jellyfin treats as the main title of a Blu-ray image, the same one BDInfo reads
         /// chapters and tracks from.
@@ -1476,7 +1523,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             try
             {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
+                using var stream = OpenDiscImage(path);
                 var title = mediaSource.DvdTitleNumber is { } titleNumber
                     ? DvdImageReader.ReadTitle(stream, titleNumber)
                     : DvdImageReader.ReadMainTitle(stream);

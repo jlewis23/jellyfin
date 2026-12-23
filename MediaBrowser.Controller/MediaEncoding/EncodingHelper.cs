@@ -2664,9 +2664,11 @@ namespace MediaBrowser.Controller.MediaEncoding
             // Policy-independent compatibility check, so the reasons are reported even when a policy gate is what ultimately prevents the copy.
             failureReasons = GetAudioStreamCopyFailureReasons(state, audioStream, supportedAudioCodecs);
 
+            // Silence can only be added while encoding.
             return request.AllowAudioStreamCopy
                 && request.EnableAutoStreamCopy
-                && failureReasons == 0;
+                && failureReasons == 0
+                && !_mediaEncoder.NeedsSilence(state.MediaSource, audioStream);
         }
 
         private static TranscodeReason GetAudioStreamCopyFailureReasons(EncodingJobInfo state, MediaStream audioStream, IEnumerable<string> supportedAudioCodecs)
@@ -2997,18 +2999,19 @@ namespace MediaBrowser.Controller.MediaEncoding
                         Math.Round(seconds)));
             }
 
-            // The sound of disc titles can end long before the picture, which browsers don't play past. Fill it up with
-            // silence, which has no timestamps to go by if there is no sound left at all.
+            // The sound of disc titles can start late, pause, or end long before the picture, which browsers can't cope
+            // with. Fill it up with silence, which has no timestamps to go by if there is no sound at all.
             if (state.MediaSource?.RunTimeTicks is > 0 and var runTimeTicks
                 && !string.IsNullOrEmpty(_mediaEncoder.GetDiscImageInputOptions(state.MediaSource)))
             {
-                var startTicks = state.BaseRequest?.StartTimeTicks ?? 0;
+                var startTicks = ClampSeekTicks(state.BaseRequest?.StartTimeTicks ?? 0, runTimeTicks);
                 var firstTicks = isCopyingTimestamps ? startTicks : 0;
                 filters.Add(
                     string.Format(
                         CultureInfo.InvariantCulture,
-                        "apad=whole_dur={1:0.###},asetpts='if(isnan(PTS),N/SR/TB,PTS)',atrim=start={0:0.###}:end={1:0.###}",
+                        "asetpts=PTS-{0:0.###}/TB,aresample=async=1:first_pts=0,apad=whole_dur={1:0.###},asetpts='if(isnan(PTS),N/SR/TB,PTS)+{0:0.###}/TB',atrim=end={2:0.###}",
                         TimeSpan.FromTicks(firstTicks).TotalSeconds,
+                        TimeSpan.FromTicks(runTimeTicks - startTicks).TotalSeconds,
                         TimeSpan.FromTicks(firstTicks + runTimeTicks - startTicks).TotalSeconds));
             }
 
@@ -3128,14 +3131,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 // Workaround this by adding 0.5s offset to the seeking time to get the exact keyframe on most videos.
                 // This will help subtitle syncing.
                 var isHlsRemuxing = state.IsVideoRequest && state.TranscodingType is TranscodingJobType.Hls && IsCopyCodec(state.OutputVideoCodec);
-                var seekTick = isHlsRemuxing ? time + 5000000L : time;
-
-                // Seeking beyond EOF makes no sense in transcoding. Clamp the seekTick value to
-                // [0, RuntimeTicks - 5.0s], so that the muxer gets packets and avoid error codes.
-                if (maxTime > 0)
-                {
-                    seekTick = Math.Clamp(seekTick, 0, Math.Max(maxTime - 50000000L, 0));
-                }
+                var seekTick = ClampSeekTicks(isHlsRemuxing ? time + 5000000L : time, maxTime);
 
                 seekParam += string.Format(CultureInfo.InvariantCulture, "-ss {0}", _mediaEncoder.GetTimeParameter(seekTick));
 
@@ -3152,6 +3148,11 @@ namespace MediaBrowser.Controller.MediaEncoding
 
             return seekParam;
         }
+
+        // Seeking beyond EOF makes no sense in transcoding. Clamp the seekTick value to
+        // [0, RuntimeTicks - 5.0s], so that the muxer gets packets and avoid error codes.
+        private static long ClampSeekTicks(long seekTick, long maxTime)
+            => maxTime > 0 ? Math.Clamp(seekTick, 0, Math.Max(maxTime - 50000000L, 0)) : seekTick;
 
         /// <summary>
         /// Gets the map args.

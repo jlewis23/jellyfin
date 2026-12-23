@@ -148,6 +148,27 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Theory]
+        [InlineData(10, false)]
+        [InlineData(5, true)]
+        public void NeedsSilence_DvdSoundEndsEarly_ReturnsTrue(double soundEnd, bool expected)
+        {
+            var clip = DiscTrackEndsTests.CreateDvdClip(10, 0, (0x80, soundEnd));
+            var builder = new DvdImageBuilder();
+            var titleSet = builder.AddTitleSet();
+            titleSet.Audio.Add((0, "en", 1)); // AC-3
+            var pgc = new DvdImageBuilder.ProgramChainSpec { Programs = [1], Cells = [(0, 10, 0, (clip.Length / SectorSize) - 1)] };
+            pgc.AudioControl[0] = 0x8000;
+            titleSet.ProgramChains.Add(pgc);
+            titleSet.Titles.Add([(1, 1)]);
+            builder.AddTitle(1, 1);
+            var image = builder.Build();
+            clip.CopyTo(image, builder.TitleVobSector(1) * SectorSize);
+            File.WriteAllBytes(_imagePath, image);
+
+            Assert.Equal(expected, _encoder.NeedsSilence(DvdImage(), new MediaStream { Type = MediaStreamType.Audio, Index = 1 }));
+        }
+
+        [Theory]
         [InlineData(VideoType.VideoFile, null)]
         [InlineData(VideoType.Iso, IsoType.BluRay)]
         [InlineData(VideoType.Dvd, null)]

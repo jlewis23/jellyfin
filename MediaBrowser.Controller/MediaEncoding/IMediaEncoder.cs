@@ -285,6 +285,15 @@ namespace MediaBrowser.Controller.MediaEncoding
         string GetDiscImageInputOptions(MediaSourceInfo mediaSource);
 
         /// <summary>
+        /// Checks whether the sound of a disc image starts late, pauses, or ends well before its picture. Players can
+        /// stop there, so it needs to be filled up with silence.
+        /// </summary>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="audioStream">The audio stream.</param>
+        /// <returns><c>true</c> if it does, or <c>false</c> if it doesn't or the source isn't a disc image.</returns>
+        bool NeedsSilence(MediaSourceInfo mediaSource, MediaStream audioStream);
+
+        /// <summary>
         /// Generates a FFmpeg concat config for the source.
         /// </summary>
         /// <param name="source">The <see cref="MediaSourceInfo"/>.</param>

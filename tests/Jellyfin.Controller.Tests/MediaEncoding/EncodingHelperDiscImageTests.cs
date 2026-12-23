@@ -15,27 +15,52 @@ namespace Jellyfin.Controller.Tests.MediaEncoding
     public class EncodingHelperDiscImageTests
     {
         [Theory]
-        [InlineData(TranscodingJobType.Hls, 0, " -af \"apad=whole_dur=29.029,asetpts='if(isnan(PTS),N/SR/TB,PTS)',atrim=start=0:end=29.029\"")]
-        [InlineData(TranscodingJobType.Hls, 15.015, " -af \"apad=whole_dur=29.029,asetpts='if(isnan(PTS),N/SR/TB,PTS)',atrim=start=15.015:end=29.029\"")]
-        [InlineData(TranscodingJobType.Progressive, 15.015, " -af \"apad=whole_dur=14.014,asetpts='if(isnan(PTS),N/SR/TB,PTS)',atrim=start=0:end=14.014\"")]
-        public void GetAudioFilterParam_DiscImage_FillsUpWithSilence(TranscodingJobType type, double start, string expected)
-            => Assert.Equal(expected, GetAudioFilterParam("-f concat", type, start));
+        [InlineData(TranscodingJobType.Hls, 0, "0", "29.029", "29.029")]
+        [InlineData(TranscodingJobType.Hls, 15.015, "15.015", "14.014", "29.029")]
+        [InlineData(TranscodingJobType.Progressive, 15.015, "0", "14.014", "14.014")]
+        [InlineData(TranscodingJobType.Hls, 28, "24.029", "5", "29.029")] // Encoding starts 5 seconds before the end at the latest
+        [InlineData(TranscodingJobType.Progressive, 28, "0", "5", "5")]
+        public void GetAudioFilterParam_DiscImage_FillsUpWithSilence(TranscodingJobType type, double start, string first, string length, string end)
+            => Assert.Equal(
+                $" -af \"asetpts=PTS-{first}/TB,aresample=async=1:first_pts=0,apad=whole_dur={length},asetpts='if(isnan(PTS),N/SR/TB,PTS)+{first}/TB',atrim=end={end}\"",
+                GetAudioFilterParam("-f concat", type, start));
 
         [Fact]
         public void GetAudioFilterParam_OtherFile_AddsNothing()
             => Assert.Empty(GetAudioFilterParam(string.Empty, TranscodingJobType.Hls, 0));
 
-        private static string GetAudioFilterParam(string discImageInputOptions, TranscodingJobType type, double start)
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void CanStreamCopyAudio_NeedsSilence_ReturnsFalse(bool needsSilence, bool expected)
         {
+            var audio = new MediaStream { Type = MediaStreamType.Audio, Codec = "ac3", Channels = 6 };
             var mediaEncoder = new Mock<IMediaEncoder>();
-            mediaEncoder.Setup(e => e.GetDiscImageInputOptions(It.IsAny<MediaSourceInfo>())).Returns(discImageInputOptions);
-            var helper = new EncodingHelper(
+            mediaEncoder.Setup(e => e.NeedsSilence(It.IsAny<MediaSourceInfo>(), audio)).Returns(needsSilence);
+            var state = new EncodingJobInfo(TranscodingJobType.Hls)
+            {
+                AudioStream = audio,
+                MediaSource = new MediaSourceInfo(),
+                BaseRequest = new BaseEncodingJobOptions { AllowAudioStreamCopy = true, EnableAutoStreamCopy = true }
+            };
+
+            Assert.Equal(expected, CreateHelper(mediaEncoder.Object).CanStreamCopyAudio(state, audio, ["ac3"]));
+        }
+
+        private static EncodingHelper CreateHelper(IMediaEncoder mediaEncoder)
+            => new(
                 Mock.Of<IApplicationPaths>(),
-                mediaEncoder.Object,
+                mediaEncoder,
                 Mock.Of<ISubtitleEncoder>(),
                 Mock.Of<IConfiguration>(),
                 Mock.Of<IConfigurationManager>(),
                 Mock.Of<IPathManager>());
+
+        private static string GetAudioFilterParam(string discImageInputOptions, TranscodingJobType type, double start)
+        {
+            var mediaEncoder = new Mock<IMediaEncoder>();
+            mediaEncoder.Setup(e => e.GetDiscImageInputOptions(It.IsAny<MediaSourceInfo>())).Returns(discImageInputOptions);
+            var helper = CreateHelper(mediaEncoder.Object);
             var state = new EncodingJobInfo(type)
             {
                 AudioStream = new MediaStream { Type = MediaStreamType.Audio, Channels = 2 },
