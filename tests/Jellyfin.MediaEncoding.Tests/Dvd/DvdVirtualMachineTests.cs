@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using MediaBrowser.MediaEncoding.DiscMenu;
 using MediaBrowser.MediaEncoding.Dvd;
 using Xunit;
 
@@ -75,7 +76,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             };
 
             // Only menu stills have buttons in these discs.
-            return new DvdVirtualMachine(disc, (_, cell) => cell == _still);
+            return new DvdVirtualMachine(disc, (_, cell) => cell == _still, new DiscPlayerSettings());
         }
 
         [Fact]
@@ -255,7 +256,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         [InlineData(0x7B00000000060000, 10, 12)] // ^=
         public void Registers_Arithmetic(ulong command, int before, int after)
         {
-            var registers = new DvdRegisters();
+            var registers = new DvdRegisters(new DiscPlayerSettings());
 
             Assert.Null(registers.Run(Commands(SetRegister(0, before), command)));
             Assert.Equal(after, registers.GetGeneral(0));
@@ -267,16 +268,38 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         [InlineData(0x71A0020400070002, 7)] // if (g2 == 2) g4 = 7
         public void Registers_CompareAndSet_ComparesAnyRegister(ulong command, int expected)
         {
-            var registers = new DvdRegisters();
+            var registers = new DvdRegisters(new DiscPlayerSettings());
 
             registers.Run(Commands(SetRegister(2, 2), command));
 
             Assert.Equal(expected, registers.GetGeneral(4));
         }
 
+        [Theory]
+        [InlineData(0, ('d' << 8) | 'e')] // Menu language
+        [InlineData(12, ('C' << 8) | 'H')] // Country
+        [InlineData(16, ('f' << 8) | 'r')] // Language of the sound
+        [InlineData(18, ('i' << 8) | 't')] // Language of the subtitles
+        [InlineData(20, 0b10)] // Region 2
+        public void Registers_PlayerSettings_CanBeRead(int register, int expected)
+        {
+            var registers = new DvdRegisters(new DiscPlayerSettings
+            {
+                MenuLanguage = new DiscLanguage("de", "deu"),
+                AudioLanguage = new DiscLanguage("fr", "fra"),
+                SubtitleLanguage = new DiscLanguage("it", "ita"),
+                Country = "CH",
+                DvdRegion = 2
+            });
+
+            registers.Run(Commands(0x6100000000800000UL | ((ulong)register << 16))); // g0 = the register
+
+            Assert.Equal(expected, registers.GetGeneral(0));
+        }
+
         [Fact]
         public void Registers_EndlessLoop_Ends()
-            => Assert.Null(new DvdRegisters().Run(Commands(0x0001000000000001))); // Goto 1
+            => Assert.Null(new DvdRegisters(new DiscPlayerSettings()).Run(Commands(0x0001000000000001))); // Goto 1
 
         [Theory]
         [InlineData(0x3006000101830000, "JumpSS VTSM vts 1 title 1 menu 3")]

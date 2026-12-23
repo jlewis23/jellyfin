@@ -42,6 +42,7 @@ public class DvdMenuController : BaseJellyfinApiController
     /// </summary>
     /// <param name="itemId">The item id.</param>
     /// <param name="skipToMenu">Whether to go straight to the disc's menu, skipping what plays before it.</param>
+    /// <param name="language">Optional. The language to show the menus in, if the disc has it.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">Disc started.</response>
     /// <response code="404">Item not found, or not a readable DVD image.</response>
@@ -52,12 +53,13 @@ public class DvdMenuController : BaseJellyfinApiController
     public async Task<ActionResult<DvdMenuState>> OpenDvdMenu(
         [FromRoute, Required] Guid itemId,
         [FromQuery] bool skipToMenu,
+        [FromQuery] string? language,
         CancellationToken cancellationToken)
     {
         var video = _libraryManager.GetItemById<Video>(itemId, User.GetUserId());
         return video is null
             ? NotFound()
-            : ToResult(await _dvdMenuManager.Open(video, User.GetUserId(), skipToMenu, cancellationToken).ConfigureAwait(false));
+            : ToResult(await _dvdMenuManager.Open(video, User.GetUserId(), skipToMenu, language, cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>

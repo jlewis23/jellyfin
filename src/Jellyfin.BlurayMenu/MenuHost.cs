@@ -66,8 +66,7 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private readonly FileStream _image;
     private readonly string _workFolder;
-    private readonly string _audioLanguage;
-    private readonly string _subtitleLanguage;
+    private readonly PlayerSettings _settings;
     private readonly FileStream _input;
     private readonly FileStream _output;
     private readonly ConcurrentQueue<string> _commands = new();
@@ -109,16 +108,14 @@ internal sealed unsafe class MenuHost : IDisposable
     /// <param name="input">The handle to read commands from.</param>
     /// <param name="output">The handle to write messages to.</param>
     /// <param name="workFolder">The folder to work in.</param>
-    /// <param name="audioLanguage">The language the viewer prefers for sound, as a three-letter code.</param>
-    /// <param name="subtitleLanguage">The language the viewer prefers for subtitles, as a three-letter code.</param>
-    public MenuHost(nint image, nint input, nint output, string workFolder, string audioLanguage, string subtitleLanguage)
+    /// <param name="settings">What discs can ask their player about.</param>
+    public MenuHost(nint image, nint input, nint output, string workFolder, PlayerSettings settings)
     {
         _image = new FileStream(new SafeFileHandle(image, false), FileAccess.Read, 0);
         _input = new FileStream(new SafeFileHandle(input, true), FileAccess.Read, 1);
         _output = new FileStream(new SafeFileHandle(output, true), FileAccess.Write, 1);
         _workFolder = workFolder;
-        _audioLanguage = audioLanguage;
-        _subtitleLanguage = subtitleLanguage;
+        _settings = settings;
         _instance = this;
     }
 
@@ -133,11 +130,11 @@ internal sealed unsafe class MenuHost : IDisposable
         _ = LibBluray.SetPlayerSettingText(_bd, SettingPersistentRoot, Path.Join(_workFolder, "persistent"));
         _ = LibBluray.SetPlayerSettingText(_bd, SettingCacheRoot, Path.Join(_workFolder, "cache"));
         _ = LibBluray.SetPlayerSettingText(_bd, SettingJavaHome, Environment.GetEnvironmentVariable("JAVA_HOME") ?? string.Empty);
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingAudioLanguage, _audioLanguage);
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingSubtitleLanguage, _subtitleLanguage);
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingMenuLanguage, "eng");
-        _ = LibBluray.SetPlayerSettingText(_bd, SettingCountry, "US");
-        _ = LibBluray.SetPlayerSetting(_bd, SettingRegion, 1);
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingMenuLanguage, _settings.MenuLanguage);
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingAudioLanguage, _settings.AudioLanguage);
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingSubtitleLanguage, _settings.SubtitleLanguage);
+        _ = LibBluray.SetPlayerSettingText(_bd, SettingCountry, _settings.Country);
+        _ = LibBluray.SetPlayerSetting(_bd, SettingRegion, _settings.Region switch { "B" => 2, "C" => 4, _ => 1 });
 
         // Discs may block the menu key during logos and trailers, and while a title plays that Jellyfin's own player
         // has already left.

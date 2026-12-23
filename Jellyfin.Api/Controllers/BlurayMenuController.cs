@@ -50,6 +50,7 @@ public class BlurayMenuController : BaseJellyfinApiController
     /// Starts the menu of a Blu-ray image.
     /// </summary>
     /// <param name="itemId">The item id.</param>
+    /// <param name="language">Optional. The language to show the menu in, if the disc has it.</param>
     /// <response code="200">Menu started.</response>
     /// <response code="404">Item not found, or its menu can't be started.</response>
     /// <response code="503">Other users have as many menus open as the server can run.</response>
@@ -58,14 +59,14 @@ public class BlurayMenuController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public ActionResult<BlurayMenuSessionInfo> OpenBlurayMenu([FromRoute, Required] Guid itemId)
+    public ActionResult<BlurayMenuSessionInfo> OpenBlurayMenu([FromRoute, Required] Guid itemId, [FromQuery] string? language)
     {
         if (_libraryManager.GetItemById<Video>(itemId, User.GetUserId()) is not { } video)
         {
             return NotFound();
         }
 
-        if (_blurayMenuManager.Open(video, User.GetUserId(), out var isBusy) is { } sessionId)
+        if (_blurayMenuManager.Open(video, User.GetUserId(), language, out var isBusy) is { } sessionId)
         {
             return new BlurayMenuSessionInfo { SessionId = sessionId };
         }

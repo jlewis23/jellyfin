@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using MediaBrowser.MediaEncoding.DiscMenu;
 
 namespace MediaBrowser.MediaEncoding.Dvd;
 
@@ -23,14 +24,16 @@ internal sealed class DvdRegisters
     // A looping command list would otherwise never end.
     private const int MaxCommands = 100_000;
 
-    private const int English = ('e' << 8) | 'n';
-
     private readonly ushort[] _general = new ushort[16];
     private readonly ushort[] _system = new ushort[32];
 
-    public DvdRegisters()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DvdRegisters"/> class.
+    /// </summary>
+    /// <param name="settings">What discs can ask their player about.</param>
+    public DvdRegisters(DiscPlayerSettings settings)
     {
-        _system[MenuLanguage] = English;
+        _system[MenuLanguage] = GetCode(settings.MenuLanguage.TwoLetterCode);
         _system[AudioTrack] = 15; // Audio track: none chosen
         _system[SubtitleTrack] = 62; // Subpicture track: none chosen
         _system[3] = 1; // Angle
@@ -38,13 +41,13 @@ internal sealed class DvdRegisters
         _system[TitleSetTitle] = 1;
         _system[PartOfTitle] = 1;
         _system[HighlightedButton] = 1 << 10;
-        _system[12] = ('U' << 8) | 'S'; // Parental country
+        _system[12] = GetCode(settings.Country); // Parental country
         _system[13] = 15; // Parental level: no limit
         _system[14] = 3 << 10; // A 16:9 display
         _system[15] = 0x7CFC; // Every audio format
-        _system[16] = English; // Preferred audio language
-        _system[18] = English; // Preferred subtitle language
-        _system[20] = 1; // Region 1
+        _system[16] = GetCode(settings.AudioLanguage.TwoLetterCode); // Preferred audio language
+        _system[18] = GetCode(settings.SubtitleLanguage.TwoLetterCode); // Preferred subtitle language
+        _system[20] = (ushort)(1 << (settings.DvdRegion - 1)); // Regions, one bit for each
     }
 
     /// <summary>
@@ -175,6 +178,9 @@ internal sealed class DvdRegisters
                 return 0;
         }
     }
+
+    // Languages and countries are two letters.
+    private static ushort GetCode(string letters) => (ushort)((letters[0] << 8) | letters[1]);
 
     private static bool Compare(DvdCommand command, int left, int right)
         => command.Bits(54, 3) switch

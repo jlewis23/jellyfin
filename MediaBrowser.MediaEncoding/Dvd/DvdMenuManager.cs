@@ -9,11 +9,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Extensions;
 using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.MediaEncoding.DiscMenu;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
 
@@ -34,21 +38,35 @@ public class DvdMenuManager : IDvdMenuManager
 
     private readonly ConcurrentDictionary<string, DvdMenuSession> _sessions = new(StringComparer.Ordinal);
     private readonly IMediaEncoder _mediaEncoder;
+    private readonly IUserManager _userManager;
+    private readonly ILocalizationManager _localizationManager;
+    private readonly IServerConfigurationManager _configurationManager;
     private readonly ILogger<DvdMenuManager> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DvdMenuManager"/> class.
     /// </summary>
     /// <param name="mediaEncoder">The media encoder.</param>
+    /// <param name="userManager">The user manager.</param>
+    /// <param name="localizationManager">The localization manager.</param>
+    /// <param name="configurationManager">The server configuration manager.</param>
     /// <param name="logger">The logger.</param>
-    public DvdMenuManager(IMediaEncoder mediaEncoder, ILogger<DvdMenuManager> logger)
+    public DvdMenuManager(
+        IMediaEncoder mediaEncoder,
+        IUserManager userManager,
+        ILocalizationManager localizationManager,
+        IServerConfigurationManager configurationManager,
+        ILogger<DvdMenuManager> logger)
     {
         _mediaEncoder = mediaEncoder;
+        _userManager = userManager;
+        _localizationManager = localizationManager;
+        _configurationManager = configurationManager;
         _logger = logger;
     }
 
     /// <inheritdoc />
-    public async Task<DvdMenuState?> Open(Video video, Guid userId, bool skipToMenu, CancellationToken cancellationToken)
+    public async Task<DvdMenuState?> Open(Video video, Guid userId, bool skipToMenu, string? language, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(video);
 
@@ -85,7 +103,13 @@ public class DvdMenuManager : IDvdMenuManager
                 {
                     using var image = OpenImage(path);
                     return DvdMenuReader.HasButtons(image, vobSector, cell);
-                })
+                },
+                DiscPlayerSettings.Create(
+                    language,
+                    video,
+                    _userManager.GetUserById(userId),
+                    _configurationManager.Configuration,
+                    _localizationManager))
         };
 
         // The first commands set the disc up, so they run even when the viewer goes straight to the menu.

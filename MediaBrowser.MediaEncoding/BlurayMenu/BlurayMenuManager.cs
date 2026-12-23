@@ -15,10 +15,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.MediaEncoding.BdInfo;
+using MediaBrowser.MediaEncoding.DiscMenu;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -48,7 +50,6 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private const int MaxSessions = 4;
     private const int MaxMessageSize = 64 * 1024 * 1024;
     private const int SubtitlesOff = 0xFFFF;
-    private const string DefaultLanguage = "eng";
 
     // Menus take up to half of this. The disc's program mustn't use up the server's memory.
     private const long MaxMemory = 1L << 30;
@@ -74,6 +75,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private readonly IBlurayExaminer _blurayExaminer;
     private readonly IUserManager _userManager;
     private readonly ILocalizationManager _localizationManager;
+    private readonly IServerConfigurationManager _configurationManager;
     private readonly ILogger<BlurayMenuManager> _logger;
     private readonly string _libraryFolder;
     private readonly string _workFolder;
@@ -87,6 +89,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     /// <param name="blurayExaminer">The Blu-ray examiner.</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="localizationManager">The localization manager.</param>
+    /// <param name="configurationManager">The server configuration manager.</param>
     /// <param name="applicationPaths">The application paths.</param>
     /// <param name="applicationLifetime">The application lifetime.</param>
     /// <param name="logger">The logger.</param>
@@ -95,6 +98,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         IBlurayExaminer blurayExaminer,
         IUserManager userManager,
         ILocalizationManager localizationManager,
+        IServerConfigurationManager configurationManager,
         IApplicationPaths applicationPaths,
         IHostApplicationLifetime applicationLifetime,
         ILogger<BlurayMenuManager> logger)
@@ -103,6 +107,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         _blurayExaminer = blurayExaminer;
         _userManager = userManager;
         _localizationManager = localizationManager;
+        _configurationManager = configurationManager;
         _logger = logger;
         _libraryFolder = Path.Join(applicationPaths.ProgramDataPath, "libbluray");
         _workFolder = Path.Join(applicationPaths.CachePath, "bluray-menu");
@@ -157,7 +162,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     /// <inheritdoc />
-    public string? Open(Video video, Guid userId, out bool isBusy)
+    public string? Open(Video video, Guid userId, string? language, out bool isBusy)
     {
         ArgumentNullException.ThrowIfNull(video);
 
@@ -169,9 +174,14 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
         var path = video.Path;
         var streams = video.GetMediaStreams();
+        var settings = DiscPlayerSettings.Create(
+            language,
+            video,
+            _userManager.GetUserById(userId),
+            _configurationManager.Configuration,
+            _localizationManager);
         var id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         var folder = Path.Join(_workFolder, id);
-        var user = _userManager.GetUserById(userId);
         BlurayMenuSession session;
 
         // Only one at a time, so that all of them count. Windows can't set up the app container for several menus at the
@@ -187,7 +197,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
 
             try
             {
-                var process = StartProcess(path, folder, GetLanguage(user?.AudioLanguagePreference), GetLanguage(user?.SubtitleLanguagePreference));
+                var process = StartProcess(path, folder, settings);
                 session = new BlurayMenuSession(id, userId, video.Id, path, folder, process, Task.Run(() => _blurayExaminer.GetDiscInfo(path)), streams);
             }
             catch (Exception ex)
@@ -385,10 +395,6 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
         return true;
     }
 
-    // Discs know languages by the same codes as ISO 639-2/T.
-    private string GetLanguage(string? preference)
-        => string.IsNullOrEmpty(preference) ? DefaultLanguage : _localizationManager.FindLanguageInfo(preference)?.ThreeLetterISOLanguageName ?? DefaultLanguage;
-
     private BlurayMenuSession? GetSession(string sessionId, Guid userId)
         => _sessions.TryGetValue(sessionId, out var session) && session.UserId.Equals(userId) ? session : null;
 
@@ -408,7 +414,7 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     }
 
     [SupportedOSPlatform("windows")]
-    private AppContainerProcess StartProcess(string path, string folder, string audioLanguage, string subtitleLanguage)
+    private AppContainerProcess StartProcess(string path, string folder, DiscPlayerSettings settings)
     {
         // Unless the server brings its own .NET, the program needs the one that the server uses.
         var runtime = Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
@@ -464,8 +470,11 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
                 output.ToString(CultureInfo.InvariantCulture),
                 folder,
                 Path.Join(_libraryFolder, "bin", LibraryName),
-                audioLanguage,
-                subtitleLanguage
+                settings.MenuLanguage.ThreeLetterCode,
+                settings.AudioLanguage.ThreeLetterCode,
+                settings.SubtitleLanguage.ThreeLetterCode,
+                settings.Country,
+                settings.BlurayRegion.ToString()
             ],
             environment,
             folder,

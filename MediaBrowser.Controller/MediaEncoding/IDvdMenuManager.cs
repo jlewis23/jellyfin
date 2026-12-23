@@ -22,9 +22,10 @@ public interface IDvdMenuManager
     /// <param name="video">The DVD image.</param>
     /// <param name="userId">The user.</param>
     /// <param name="skipToMenu">Whether to go straight to the disc's menu, skipping what plays before it.</param>
+    /// <param name="language">The language to show the menus in, or <c>null</c> for the one the user prefers.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The first thing the disc shows, or <c>null</c> if it isn't a readable DVD image.</returns>
-    Task<DvdMenuState?> Open(Video video, Guid userId, bool skipToMenu, CancellationToken cancellationToken);
+    Task<DvdMenuState?> Open(Video video, Guid userId, bool skipToMenu, string? language, CancellationToken cancellationToken);
 
     /// <summary>
     /// Presses a button of the current menu.

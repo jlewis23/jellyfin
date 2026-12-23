@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using MediaBrowser.MediaEncoding.DiscMenu;
 
 namespace MediaBrowser.MediaEncoding.Dvd;
 
@@ -21,7 +22,7 @@ internal sealed class DvdVirtualMachine
 
     private readonly DvdDisc _disc;
     private readonly Func<long, DvdCell, bool> _hasButtons;
-    private readonly DvdRegisters _registers = new();
+    private readonly DvdRegisters _registers;
 
     // Menu cells already skipped since the last stop.
     private readonly HashSet<DvdCell> _skipped = new(ReferenceEqualityComparer.Instance);
@@ -40,10 +41,12 @@ internal sealed class DvdVirtualMachine
     /// </summary>
     /// <param name="disc">The disc.</param>
     /// <param name="hasButtons">Tells whether a menu cell shows buttons, given the image sector its video counts from.</param>
-    public DvdVirtualMachine(DvdDisc disc, Func<long, DvdCell, bool> hasButtons)
+    /// <param name="settings">What discs can ask their player about.</param>
+    public DvdVirtualMachine(DvdDisc disc, Func<long, DvdCell, bool> hasButtons, DiscPlayerSettings settings)
     {
         _disc = disc;
         _hasButtons = hasButtons;
+        _registers = new DvdRegisters(settings);
     }
 
     /// <summary>
