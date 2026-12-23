@@ -55,6 +55,30 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                 DvdConcatScript.GetUrl("/disc.iso", new DvdByteRange(2048, (2 * Gigabyte) + 4096)));
         }
 
+        [Fact]
+        public void GetUrl_PathHasSeparator_ListsPartsInsteadOfSplittingIt()
+        {
+            const string Path = "/media/It's | a disc.iso";
+            const string Prefix = "concatf:data:text/plain;base64,";
+
+            var url = DvdConcatScript.GetUrl(Path, new DvdByteRange(0, 2048), new DvdByteRange(4096, 6144));
+
+            Assert.StartsWith(Prefix, url, StringComparison.Ordinal);
+            Assert.Equal(
+                "'subfile,,start,0,end,2048,,:/media/It'\\''s | a disc.iso'\n"
+                + "'subfile,,start,4096,end,6144,,:/media/It'\\''s | a disc.iso'\n",
+                Encoding.UTF8.GetString(Convert.FromBase64String(url[Prefix.Length..])));
+            Assert.Equal("subfile,,start,0,end,2048,,:" + Path, DvdConcatScript.GetUrl(Path, new DvdByteRange(0, 2048)));
+        }
+
+        [Theory]
+        [InlineData("/disc.iso", "4.4", true)]
+        [InlineData("/a|b.iso", "4.4", false)]
+        [InlineData("/a|b.iso", "5.0", true)]
+        [InlineData("/a|b.iso", null, true)]
+        public void CanJoinParts_PathHasSeparator_NeedsNewerFfmpeg(string path, string? version, bool expected)
+            => Assert.Equal(expected, DvdConcatScript.CanJoinParts(path, version is null ? null : Version.Parse(version)));
+
         private static DvdTitleInfo CreateTitle()
         {
             var palette = new uint[16];

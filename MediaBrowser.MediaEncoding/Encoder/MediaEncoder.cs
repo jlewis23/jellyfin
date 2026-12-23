@@ -1482,6 +1482,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 var playlist = mediaSource.BlurayPlaylistNumber is { } number
                     ? _blurayExaminer.GetPlaylistInfo(path, number)
                     : _blurayExaminer.GetDiscInfo(path);
+                if (!DvdConcatScript.CanJoinParts(path, _ffmpegVersion))
+                {
+                    playlist.ImageClips = [];
+                }
+
                 _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist);
                 return playlist;
             }

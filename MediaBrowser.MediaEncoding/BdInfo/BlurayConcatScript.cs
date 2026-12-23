@@ -69,6 +69,6 @@ internal static class BlurayConcatScript
     private static void AppendFile(StringBuilder script, string path, BlurayImageClip clip)
     {
         var url = DvdConcatScript.GetUrl(path, clip.Ranges.Select(r => new DvdByteRange(r.Start, r.End)).ToList());
-        script.Append("file '").Append(url.Replace("'", @"'\''", StringComparison.Ordinal)).Append("'\n");
+        script.Append("file ").Append(DvdConcatScript.Quote(url)).Append('\n');
     }
 }

@@ -19,7 +19,7 @@ internal static class DvdConcatScript
     /// <summary>
     /// The ffmpeg options needed to read a script.
     /// </summary>
-    public const string InputOptions = "-f concat -safe 0 -protocol_whitelist file,subfile,concat";
+    public const string InputOptions = "-f concat -safe 0 -protocol_whitelist file,subfile,concat,concatf,data";
 
     private const int VideoStreamId = 0x1E0;
 
@@ -28,6 +28,9 @@ internal static class DvdConcatScript
 
     // Older versions don't know the lines that describe a track, and reject the whole script.
     private static readonly Version _minDescriptionVersion = new(5, 0);
+
+    // The first version with the concatf protocol.
+    private static readonly Version _minListVersion = new(5, 0);
 
     /// <summary>
     /// Gets the tracks that a script lists for a title, which come after its video.
@@ -77,9 +80,9 @@ internal static class DvdConcatScript
 
         foreach (var part in title.Parts)
         {
-            script.Append("file '")
-                .Append(GetUrl(path, part.Range).Replace("'", @"'\''", StringComparison.Ordinal))
-                .Append("'\n")
+            script.Append("file ")
+                .Append(Quote(GetUrl(path, part.Range)))
+                .Append('\n')
                 .Append(CultureInfo.InvariantCulture, $"duration {part.Duration.TotalSeconds:0.######}\n");
         }
 
@@ -104,8 +107,37 @@ internal static class DvdConcatScript
             }
         }
 
-        return urls.Count == 1 ? urls[0] : "concat:" + string.Join('|', urls);
+        if (urls.Count == 1)
+        {
+            return urls[0];
+        }
+
+        if (!path.Contains('|', StringComparison.Ordinal))
+        {
+            return "concat:" + string.Join('|', urls);
+        }
+
+        // The concat protocol would split the path as well. Its other form reads the parts from a file, one on each line.
+        var list = string.Concat(urls.Select(u => Quote(u) + "\n"));
+        return "concatf:data:text/plain;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(list));
     }
+
+    /// <summary>
+    /// Checks whether ffmpeg can read more than one part of a disc image as if they were one file.
+    /// </summary>
+    /// <param name="path">The path of the image.</param>
+    /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
+    /// <returns><c>false</c> if ffmpeg is too old for what is in the path.</returns>
+    public static bool CanJoinParts(string path, Version? ffmpegVersion)
+        => !path.Contains('|', StringComparison.Ordinal) || ffmpegVersion is null || ffmpegVersion >= _minListVersion;
+
+    /// <summary>
+    /// Quotes text for a script, or for a list of files.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text in quotes.</returns>
+    public static string Quote(string text)
+        => "'" + text.Replace("'", @"'\''", StringComparison.Ordinal) + "'";
 
     /// <summary>
     /// Adds a stream to a script, which gets the data of the streams with the same id.
