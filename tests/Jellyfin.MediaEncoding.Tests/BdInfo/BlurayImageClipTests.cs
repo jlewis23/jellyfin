@@ -38,7 +38,8 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
                 [
                     new BlurayImageClip([(2048, 4096)], TimeSpan.FromSeconds(10.5), null, null),
                     new BlurayImageClip([(8192, 10240), (0, 2048)], TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(17))
-                ]);
+                ],
+                []);
 
             Assert.Equal(
                 "ffconcat version 1.0\n"
@@ -47,6 +48,48 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
                 + "inpoint 12\noutpoint 17\nduration 5\n",
                 script);
         }
+
+        [Fact]
+        public void Create_ClipsHaveSameTracks_LeavesThemToFfmpeg()
+        {
+            int[] pids = [0x1011, 0x1100, 0x1101];
+
+            Assert.Equal(
+                "ffconcat version 1.0\n"
+                + "file 'subfile,,start,0,end,2048,,:/disc.iso'\nduration 10\n"
+                + "file 'subfile,,start,2048,end,4096,,:/disc.iso'\nduration 10\n",
+                BlurayConcatScript.Create("/disc.iso", [CreateClip(0, pids), CreateClip(2048, pids)], pids));
+        }
+
+        [Fact]
+        public void Create_FirstClipHasFewerTracks_TakesThemFromTheClipThatHasAll()
+            => Assert.Equal(
+                "ffconcat version 1.0\n"
+                + "stream\nexact_stream_id 0x1011\n"
+                + "stream\nexact_stream_id 0x1100\n"
+                + "stream\nexact_stream_id 0x1101\n"
+                + "file 'subfile,,start,2048,end,4096,,:/disc.iso'\noutpoint 0\nduration 0\n"
+                + "file 'subfile,,start,0,end,2048,,:/disc.iso'\nduration 10\n"
+                + "file 'subfile,,start,2048,end,4096,,:/disc.iso'\nduration 10\n",
+                BlurayConcatScript.Create(
+                    "/disc.iso",
+                    [CreateClip(0, 0x1011, 0x1100), CreateClip(2048, 0x1011, 0x1101, 0x1100)],
+                    [0x1011, 0x1100, 0x1101]));
+
+        [Fact]
+        public void Create_TracksShareId_DoesNotTellThemApartByIt()
+            => Assert.Equal(
+                "ffconcat version 1.0\n"
+                + "file 'subfile,,start,2048,end,4096,,:/disc.iso'\noutpoint 0\nduration 0\n"
+                + "file 'subfile,,start,0,end,2048,,:/disc.iso'\nduration 10\n"
+                + "file 'subfile,,start,2048,end,4096,,:/disc.iso'\nduration 10\n",
+                BlurayConcatScript.Create(
+                    "/disc.iso",
+                    [CreateClip(0, 0x1011, 0x1100), CreateClip(2048, 0x1011, 0x1100, 0x1100)],
+                    [0x1011, 0x1100, 0x1100]));
+
+        private static BlurayImageClip CreateClip(long start, params int[] streamPids)
+            => new([(start, start + 2048)], TimeSpan.FromSeconds(10), null, null) { StreamPids = streamPids };
 
         /// <summary>A file whose sectors lie at given places in an image.</summary>
         private sealed class FileInImage : Stream

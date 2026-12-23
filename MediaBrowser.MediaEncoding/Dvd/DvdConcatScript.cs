@@ -107,7 +107,12 @@ internal static class DvdConcatScript
         return urls.Count == 1 ? urls[0] : "concat:" + string.Join('|', urls);
     }
 
-    private static void AppendStream(StringBuilder script, int id)
+    /// <summary>
+    /// Adds a stream to a script, which gets the data of the streams with the same id.
+    /// </summary>
+    /// <param name="script">The script.</param>
+    /// <param name="id">The id.</param>
+    public static void AppendStream(StringBuilder script, int id)
         => script.Append(CultureInfo.InvariantCulture, $"stream\nexact_stream_id 0x{id:x}\n");
 
     private static bool CanDescribeTracks(Version? ffmpegVersion) => ffmpegVersion is null || ffmpegVersion >= _minDescriptionVersion;

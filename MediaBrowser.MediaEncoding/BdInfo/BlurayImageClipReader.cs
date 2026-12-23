@@ -54,11 +54,20 @@ internal static class BlurayImageClipReader
                 clipRanges,
                 timeOut - timeIn,
                 timeIn - start > _tolerance ? timeIn : null,
-                end - timeOut > _tolerance ? timeOut : null));
+                end - timeOut > _tolerance ? timeOut : null)
+            {
+                StreamPids = GetStreamPids(clip.StreamClipFile)
+            });
         }
 
         return clips;
     }
+
+    // As in the playlist's list of streams, ffmpeg makes two of a TrueHD track and the AC-3 track that comes with it.
+    private static List<int> GetStreamPids(TSStreamClipFile clip)
+        => clip.Streams.Values
+            .SelectMany(s => Enumerable.Repeat((int)s.PID, s.StreamType == TSStreamType.AC3_TRUE_HD_AUDIO ? 2 : 1))
+            .ToList();
 
     /// <summary>
     /// Finds where an image stores a file.

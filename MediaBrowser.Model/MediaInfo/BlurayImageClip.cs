@@ -14,4 +14,10 @@ public sealed record BlurayImageClip(
     IReadOnlyList<(long Start, long End)> Ranges,
     TimeSpan Duration,
     TimeSpan? InPoint,
-    TimeSpan? OutPoint);
+    TimeSpan? OutPoint)
+{
+    /// <summary>
+    /// Gets the packet ids of the clip's streams, in the clip's order. The clips of a playlist can have different ones.
+    /// </summary>
+    public IReadOnlyList<int> StreamPids { get; init; } = [];
+}

@@ -71,7 +71,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
         // The main playlist of each Blu-ray image, so the disc isn't rescanned for every ffmpeg call.
         // Entries are reused only while the image's size and modified time are unchanged.
-        private readonly ConcurrentDictionary<(string Path, int? Playlist), (DateTime LastWriteTimeUtc, long Length, int? Playlist, IReadOnlyList<BlurayImageClip> Clips)> _blurayImagePlaylists = new();
+        private readonly ConcurrentDictionary<(string Path, int? Playlist), (DateTime LastWriteTimeUtc, long Length, BlurayDiscInfo Playlist)> _blurayImagePlaylists = new();
 
         // Likewise the main title of each DVD image.
         private readonly ConcurrentDictionary<(string Path, int? TitleNumber), (DateTime LastWriteTimeUtc, long Length, DvdTitleInfo Title)> _dvdImageTitles = new();
@@ -506,9 +506,9 @@ namespace MediaBrowser.MediaEncoding.Encoder
             // ffmpeg can open a Blu-ray image, but only play it from start to end.
             if (mediaSource.IsoType == IsoType.BluRay
                 && string.Equals(inputFile, mediaSource.Path, StringComparison.Ordinal)
-                && GetBlurayImagePlaylist(mediaSource).Clips is { Count: > 0 } clips)
+                && GetBlurayImagePlaylist(mediaSource) is { ImageClips.Count: > 0 } playlist)
             {
-                return GetScriptArgument("bluray", BlurayConcatScript.Create(inputFile, clips));
+                return GetScriptArgument("bluray", BlurayConcatScript.Create(inputFile, playlist.ImageClips, playlist.StreamPids));
             }
 
             var prefix = "file";
@@ -1387,14 +1387,15 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 return DvdConcatScript.InputOptions;
             }
 
-            var (playlist, clips) = GetBlurayImagePlaylist(mediaSource);
-            if (clips.Count > 0)
+            var playlist = GetBlurayImagePlaylist(mediaSource);
+            if (playlist?.ImageClips?.Count > 0)
             {
                 return DvdConcatScript.InputOptions;
             }
 
-            return playlist.HasValue
-                ? string.Format(CultureInfo.InvariantCulture, "-playlist {0}", playlist.Value)
+            // The playlist name looks like "00800.MPLS". Without one, ffmpeg picks the longest title itself.
+            return int.TryParse(Path.GetFileNameWithoutExtension(playlist?.PlaylistName), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                ? string.Format(CultureInfo.InvariantCulture, "-playlist {0}", number)
                 : string.Empty;
         }
 
@@ -1403,58 +1404,45 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// chapters and tracks from.
         /// </summary>
         /// <param name="mediaSource">The media source.</param>
-        /// <returns>
-        /// The playlist's number, or <c>null</c> to let ffmpeg pick the longest title itself, and its clips, or none
-        /// if ffmpeg has to find them.
-        /// </returns>
-        private (int? Playlist, IReadOnlyList<BlurayImageClip> Clips) GetBlurayImagePlaylist(MediaSourceInfo mediaSource)
+        /// <returns>The playlist, or <c>null</c> if the source isn't a Blu-ray image or can't be read.</returns>
+        private BlurayDiscInfo GetBlurayImagePlaylist(MediaSourceInfo mediaSource)
         {
             if (mediaSource is null
                 || mediaSource.IsoType != IsoType.BluRay
                 || mediaSource.Protocol != MediaProtocol.File
                 || string.IsNullOrEmpty(mediaSource.Path))
             {
-                return (null, []);
+                return null;
             }
 
             var path = mediaSource.Path;
             var file = new FileInfo(path);
             if (!file.Exists)
             {
-                return (null, []);
+                return null;
             }
 
             if (_blurayImagePlaylists.TryGetValue((path, mediaSource.BlurayPlaylistNumber), out var cached)
                 && cached.LastWriteTimeUtc == file.LastWriteTimeUtc
                 && cached.Length == file.Length)
             {
-                return (cached.Playlist, cached.Clips);
+                return cached.Playlist;
             }
 
-            int? playlist = null;
-            IReadOnlyList<BlurayImageClip> clips = [];
             try
             {
-                var discInfo = mediaSource.BlurayPlaylistNumber is { } number
+                var playlist = mediaSource.BlurayPlaylistNumber is { } number
                     ? _blurayExaminer.GetPlaylistInfo(path, number)
                     : _blurayExaminer.GetDiscInfo(path);
-                clips = discInfo.ImageClips ?? [];
-
-                // The playlist name looks like "00800.MPLS".
-                if (int.TryParse(Path.GetFileNameWithoutExtension(discInfo.PlaylistName), NumberStyles.None, CultureInfo.InvariantCulture, out var playlistNumber))
-                {
-                    playlist = playlistNumber;
-                }
-
-                _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist, clips);
+                _blurayImagePlaylists[(path, mediaSource.BlurayPlaylistNumber)] = (file.LastWriteTimeUtc, file.Length, playlist);
+                return playlist;
             }
             catch (Exception ex)
             {
                 // The image may just be in use, so the next call tries again.
                 _logger.LogWarning(ex, "Could not read the playlists of Blu-ray image {Path}; ffmpeg will choose the title", path);
+                return null;
             }
-
-            return (playlist, clips);
         }
 
         /// <summary>
