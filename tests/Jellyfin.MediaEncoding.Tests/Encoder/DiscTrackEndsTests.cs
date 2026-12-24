@@ -49,13 +49,15 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             Assert.Equal([0x80, Video], DiscTrackEnds.Find(new MemoryStream([.. first, .. second]), CreateTitle((first.Length + second.Length, 20))).Order());
         }
 
-        [Fact]
-        public void Find_LastPacketComesLate_GoesByItsTimestamp()
+        [Theory]
+        [InlineData(10)]
+        [InlineData(30)]
+        public void Find_LastPacketComesLate_GoesByItsTimestamp(int seconds)
         {
             // Some programs keep the rest of a track until the end.
-            var clip = CreateDvdClip(10, 0, (0x80, 10), (0x81, 5));
+            var clip = CreateDvdClip(seconds, 0, (0x80, seconds), (0x81, 5));
 
-            Assert.Equal([0x80, Video], DiscTrackEnds.Find(new MemoryStream([.. clip, .. CreatePack(5 * 90_000, 0x81)]), CreateTitle((clip.Length + 2048, 10))).Order());
+            Assert.Equal([0x80, Video], DiscTrackEnds.Find(new MemoryStream([.. clip, .. CreatePack(5 * 90_000, 0x81)]), CreateTitle((clip.Length + 2048, seconds))).Order());
         }
 
         [Theory]

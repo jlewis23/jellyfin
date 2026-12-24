@@ -58,6 +58,9 @@ internal static class DiscTrackEnds
     public static IReadOnlySet<int> Find(Stream image, IReadOnlyList<BlurayImageClip> clips)
         => Find(image, clips.Select(c => (c.Duration, c.Ranges)).ToList(), _bluray);
 
+    // Timestamps can run over.
+    private static long GetDifference(long time, long previous) => (time - previous) << (64 - TimestampBits) >> (64 - TimestampBits);
+
     private static HashSet<int> Find(Stream image, List<(TimeSpan Duration, IReadOnlyList<(long Start, long End)> Ranges)> parts, Format format)
     {
         var tracks = new HashSet<int>();
@@ -95,6 +98,7 @@ internal static class DiscTrackEnds
             }
 
             var lastTimes = new Dictionary<int, long>();
+            var lastTimestamps = new Dictionary<int, long>();
             long? previous = null;
             long elapsed = 0;
             for (var i = start + ((ReadSize - start) % format.UnitSize); i < ReadSize; i += format.UnitSize)
@@ -104,11 +108,22 @@ internal static class DiscTrackEnds
                     continue;
                 }
 
-                // Tracks take turns, so the time also goes back a little. It can also run over.
-                var difference = (time - (previous ?? time)) << (64 - TimestampBits) >> (64 - TimestampBits);
+                // Tracks take turns, so the time also goes back a little.
+                var difference = GetDifference(time, previous ?? time);
+                if (Math.Abs(difference) > MaxDifference
+                    && lastTimestamps.TryGetValue(track, out var last)
+                    && GetDifference(time, last) is >= 0 and <= MaxDifference and var progress)
+                {
+                    // This is the rest of a track that has ended, and not where the timestamps start over.
+                    lastTimes[track] += progress;
+                    lastTimestamps[track] = time;
+                    continue;
+                }
+
                 elapsed += Math.Abs(difference) <= MaxDifference ? difference : 0;
                 previous = time;
                 lastTimes[track] = elapsed;
+                lastTimestamps[track] = time;
             }
 
             var end = lastTimes.Values.DefaultIfEmpty().Max();
