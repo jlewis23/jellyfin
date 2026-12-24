@@ -116,6 +116,23 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Fact]
+        public void Start_Again_ForgetsWhatTheDiscSet()
+        {
+            var player = Player(
+                Commands(
+                    0x7300000000010000, // g0 += 1
+                    0x00B1000000020004, // if (g0 != 2) goto 4
+                    JumpTitle2,
+                    JumpTitle1),
+                [],
+                Chain([_video]),
+                Chain([_video]));
+
+            Assert.Equal(1, player.Start().TitleNumber);
+            Assert.Equal(1, player.Start().TitleNumber);
+        }
+
+        [Fact]
         public void Start_EndlessJumps_Stops()
         {
             var player = Player(Commands(JumpRootMenu), [Chain([], Commands(LinkProgramChain(1)))], Chain([_video]));

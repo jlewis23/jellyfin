@@ -23,6 +23,7 @@ internal sealed class DvdVirtualMachine
 
     private readonly DvdDisc _disc;
     private readonly Func<long, DvdCell, bool> _hasButtons;
+    private readonly DiscPlayerSettings _settings;
 
     // Menu cells already skipped since the last stop.
     private readonly HashSet<DvdCell> _skipped = new(ReferenceEqualityComparer.Instance);
@@ -48,6 +49,7 @@ internal sealed class DvdVirtualMachine
     {
         _disc = disc;
         _hasButtons = hasButtons;
+        _settings = settings;
         _registers = new DvdRegisters(settings);
     }
 
@@ -93,13 +95,12 @@ internal sealed class DvdVirtualMachine
     /// <returns>The first stop.</returns>
     public DvdStop Start()
     {
-        if (_disc.FirstPlay is not null)
-        {
-            return Run(() => new DvdLink(DvdLinkKind.JumpFirstPlay));
-        }
+        _registers = new DvdRegisters(_settings);
+        _resume = null;
+        _lastMenu = null;
 
         // Without a first-play program chain, players start at the first title.
-        return Run(() => new DvdLink(DvdLinkKind.JumpTitle, 1));
+        return Run(() => _disc.FirstPlay is null ? new DvdLink(DvdLinkKind.JumpTitle, 1) : new DvdLink(DvdLinkKind.JumpFirstPlay));
     }
 
     /// <summary>
