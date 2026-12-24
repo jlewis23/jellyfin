@@ -412,7 +412,9 @@ internal sealed unsafe class MenuHost : IDisposable
         }
         else if (_title == 0)
         {
-            _isOpening = false;
+            // Some discs only pass through here on their way to the menu. Until they have, there can be a late event about
+            // the clip that played before.
+            _isOpening = _clock.Elapsed - time < _playlistDelay;
         }
         else if (!_isMenuCalled)
         {
