@@ -118,18 +118,49 @@ internal static class DvdIfo
         => languageType == 1 ? LanguageCode(U16(data, offset + 2)) : null;
 
     /// <summary>
-    /// Turns a two-letter language code stored as a 16-bit value into a lowercase string.
+    /// Turns a disc's language code, which is two letters stored as a 16-bit value, into an ISO 639-1 code.
     /// </summary>
     /// <param name="code">The code, first letter in the high byte.</param>
-    /// <returns>The code, or <c>null</c> if it isn't two letters.</returns>
+    /// <returns>The lowercase code, or <c>null</c> if it isn't two letters.</returns>
     public static string? LanguageCode(int code)
     {
         var first = (char)(code >> 8);
         var second = (char)(code & 0xFF);
-        return char.IsAsciiLetter(first) && char.IsAsciiLetter(second)
-            ? string.Concat(char.ToLowerInvariant(first), char.ToLowerInvariant(second))
-            : null;
+        if (!char.IsAsciiLetter(first) || !char.IsAsciiLetter(second))
+        {
+            return null;
+        }
+
+        // Discs still use the codes of 1988 for these.
+        return string.Concat(char.ToLowerInvariant(first), char.ToLowerInvariant(second)) switch
+        {
+            "iw" => "he",
+            "in" => "id",
+            "ji" => "yi",
+            var letters => letters
+        };
     }
+
+    /// <summary>
+    /// Turns an ISO 639-1 code into the one that discs use.
+    /// </summary>
+    /// <param name="language">The language's code.</param>
+    /// <returns>The disc's code, first letter in the high byte.</returns>
+    public static int DiscLanguageCode(string language)
+        => LetterCode(language switch
+        {
+            "he" => "iw",
+            "id" => "in",
+            "yi" => "ji",
+            _ => language
+        });
+
+    /// <summary>
+    /// Stores two letters as a 16-bit value.
+    /// </summary>
+    /// <param name="letters">The letters.</param>
+    /// <returns>The value, first letter in the high byte.</returns>
+    public static int LetterCode(string letters) => (letters[0] << 8) | letters[1];
 
     /// <summary>
     /// Reads a playing time: BCD hours, minutes, seconds and frames, the frames' top two bits giving the frame rate.

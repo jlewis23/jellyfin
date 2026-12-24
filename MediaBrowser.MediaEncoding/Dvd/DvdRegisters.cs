@@ -37,7 +37,7 @@ internal sealed class DvdRegisters
     {
         _general = new ushort[16];
         _system = new ushort[32];
-        _system[MenuLanguage] = GetCode(settings.MenuLanguage.TwoLetterCode);
+        SetSystem(MenuLanguage, DvdIfo.DiscLanguageCode(settings.MenuLanguage.TwoLetterCode));
         _system[AudioTrack] = 15; // Audio track: none chosen
         _system[SubtitleTrack] = 62; // Subpicture track: none chosen
         _system[3] = 1; // Angle
@@ -45,12 +45,12 @@ internal sealed class DvdRegisters
         _system[TitleSetTitle] = 1;
         _system[PartOfTitle] = 1;
         _system[HighlightedButton] = 1 << 10;
-        _system[12] = GetCode(settings.Country); // Parental country
+        SetSystem(12, DvdIfo.LetterCode(settings.Country)); // Parental country
         _system[13] = 15; // Parental level: no limit
         _system[14] = 3 << 10; // A 16:9 display
         _system[15] = 0x7CFC; // Every audio format
-        _system[16] = GetCode(settings.AudioLanguage.TwoLetterCode); // Preferred audio language
-        _system[18] = GetCode(settings.SubtitleLanguage.TwoLetterCode); // Preferred subtitle language
+        SetSystem(16, DvdIfo.DiscLanguageCode(settings.AudioLanguage.TwoLetterCode)); // Preferred audio language
+        SetSystem(18, DvdIfo.DiscLanguageCode(settings.SubtitleLanguage.TwoLetterCode)); // Preferred subtitle language
         SetSystem(Regions, 1 << (settings.DvdRegion - 1)); // One bit for each
     }
 
@@ -194,9 +194,6 @@ internal sealed class DvdRegisters
                 return 0;
         }
     }
-
-    // Languages and countries are two letters.
-    private static ushort GetCode(string letters) => (ushort)((letters[0] << 8) | letters[1]);
 
     private static bool Compare(DvdCommand command, int left, int right)
         => command.Bits(54, 3) switch

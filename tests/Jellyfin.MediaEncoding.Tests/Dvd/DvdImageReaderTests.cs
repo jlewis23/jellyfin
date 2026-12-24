@@ -81,6 +81,17 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Equal(video, image[(int)start..(int)end]);
         }
 
+        [Theory]
+        [InlineData("iw", "he")]
+        [InlineData("in", "id")]
+        [InlineData("ji", "yi")]
+        [InlineData("DE", "de")]
+        public void LanguageCode_OldCode_GivesCurrentOne(string code, string expected)
+        {
+            Assert.Equal(expected, DvdIfo.LanguageCode(DvdIfo.LetterCode(code)));
+            Assert.Equal(DvdIfo.LetterCode(code.ToLowerInvariant()), DvdIfo.DiscLanguageCode(expected));
+        }
+
         [Fact]
         public void Read_MenusListSameDataOverAndOver_LeavesThemOut()
         {
