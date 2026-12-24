@@ -22,6 +22,7 @@ internal static unsafe partial class LibBluray
     public const uint EventEncrypted = 3;
     public const uint EventTitle = 5;
     public const uint EventPlaylist = 6;
+    public const uint EventEndOfTitle = 10;
     public const uint EventAudioStream = 11;
     public const uint EventSubtitleStream = 13;
     public const uint EventSubtitles = 17;

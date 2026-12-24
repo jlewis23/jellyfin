@@ -347,6 +347,10 @@ internal sealed unsafe class MenuHost : IDisposable
                 _clockStart = null;
                 _stillEnd = null;
                 break;
+            case EventEndOfTitle:
+                // The disc's program can start the same playlist over from here.
+                _isLeavingPlaylist = false;
+                break;
             case EventAudioStream:
                 _audioStream = bdEvent.Value;
                 break;
