@@ -230,6 +230,9 @@ internal sealed unsafe class MenuHost : IDisposable
         switch (parts[0])
         {
             case "key" when parts.Length == 2 && uint.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var key):
+                // Some menus only draw, so nothing has told yet that this one is open. What it plays now is what the
+                // viewer chose, and not one of the logos before it.
+                _isOpening &= !HasGraphics();
                 _ = LibBluray.UserInput(_bd, -1, key | KeyPressed);
                 _ = LibBluray.UserInput(_bd, -1, key | KeyTyped);
                 _ = LibBluray.UserInput(_bd, -1, key | KeyReleased);
@@ -466,11 +469,13 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private void SendPlaylist()
     {
-        if (_isOpening
-            || _playlist is not { } playlist
-            || _newPlaylistTime is not { } time
-            || _clock.Elapsed - time < _playlistDelay
-            || _clockStart is null)
+        if (_isOpening || _playlist is not { } playlist || _newPlaylistTime is not { } time || _clockStart is null)
+        {
+            return;
+        }
+
+        // A menu can also be part of a title, and take longer to load. Without its graphics it would pass for a movie.
+        if (_clock.Elapsed - time < (_title == 0 || HasGraphics() ? _playlistDelay : _openingClipDelay))
         {
             return;
         }
