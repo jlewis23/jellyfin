@@ -108,6 +108,14 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Fact]
+        public void Start_ProgramChainWithoutCellsLeadsToItself_Stops()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([], next: 1)], Chain([_video]));
+
+            Assert.Equal(DvdDomain.Stopped, player.Start().Domain);
+        }
+
+        [Fact]
         public void Start_EndlessJumps_Stops()
         {
             var player = Player(Commands(JumpRootMenu), [Chain([], Commands(LinkProgramChain(1)))], Chain([_video]));

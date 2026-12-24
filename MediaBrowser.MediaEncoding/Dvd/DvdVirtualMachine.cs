@@ -438,7 +438,8 @@ internal sealed class DvdVirtualMachine
             return Exit();
         }
 
-        return _registers.Run(_programChain.PostCommands) ?? PlayOther(_programChain.NextProgramChain);
+        // Program chains without cells can lead to each other, so this counts as a jump.
+        return _registers.Run(_programChain.PostCommands) ?? new DvdLink(DvdLinkKind.ProgramChain, _programChain.NextProgramChain);
     }
 
     private DvdLink? Resume(int button)
