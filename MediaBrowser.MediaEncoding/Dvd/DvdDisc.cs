@@ -13,6 +13,11 @@ internal sealed class DvdDisc
     public DvdProgramChain? FirstPlay { get; init; }
 
     /// <summary>
+    /// Gets the regions that the disc isn't for, one bit for each from region 1 in the lowest.
+    /// </summary>
+    public int ForbiddenRegions { get; init; }
+
+    /// <summary>
     /// Gets the image sector where the disc menu's video starts.
     /// </summary>
     public required long MenuVobSector { get; init; }

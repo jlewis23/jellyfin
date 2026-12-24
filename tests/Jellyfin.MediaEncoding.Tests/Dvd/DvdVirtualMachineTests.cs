@@ -43,11 +43,12 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, params DvdProgramChain[] titles)
             => Player(firstPlay, menus, titles, []);
 
-        private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, DvdProgramChain[] titles, DvdProgramChain[] withoutChapters)
+        private static DvdVirtualMachine Player(DvdCommand[] firstPlay, DvdProgramChain[] menus, DvdProgramChain[] titles, DvdProgramChain[] withoutChapters, int forbiddenRegions = 0)
         {
             var disc = new DvdDisc
             {
                 FirstPlay = Chain([], firstPlay),
+                ForbiddenRegions = forbiddenRegions,
                 MenuVobSector = 100,
                 MenuIsWide = false,
                 MenuHeight = 480,
@@ -139,6 +140,19 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
 
             Assert.Equal(1, player.Start().TitleNumber);
             Assert.Equal(1, player.Start().TitleNumber);
+        }
+
+        [Theory]
+        [InlineData(0b000000, 1)] // For all regions
+        [InlineData(0b111110, 1)]
+        [InlineData(0b000001, 2)]
+        [InlineData(0b111111, 1)]
+        public void Start_DiscOnlyForOtherRegion_PlaysInThatOne(int forbiddenRegions, int expected)
+        {
+            // The player is for region 1. The disc looks at that: g0 = regions, if (g0 != 1) goto 4
+            var player = Player(Commands(0x6100000000940000, 0x00B1000000010004, JumpTitle1, JumpTitle2), [], [Chain([_video]), Chain([_video])], [], forbiddenRegions);
+
+            Assert.Equal(expected, player.Start().TitleNumber);
         }
 
         [Fact]

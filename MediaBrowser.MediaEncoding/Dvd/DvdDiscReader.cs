@@ -86,6 +86,7 @@ internal sealed class DvdDiscReader
         return new DvdDisc
         {
             FirstPlay = Lenient(() => ParseFirstPlay(vmg)),
+            ForbiddenRegions = U8(vmg, 0x23),
             MenuVobSector = FindVideo("VIDEO_TS.VOB", vmgSector + U32(vmg, 0xC0)),
             MenuIsWide = IsWide(vmg, 0x100),
             MenuHeight = Height(vmg, 0x100),

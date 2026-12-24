@@ -50,7 +50,7 @@ internal sealed class DvdVirtualMachine
         _disc = disc;
         _hasButtons = hasButtons;
         _settings = settings;
-        _registers = new DvdRegisters(settings);
+        _registers = CreateRegisters();
     }
 
     /// <summary>
@@ -95,7 +95,7 @@ internal sealed class DvdVirtualMachine
     /// <returns>The first stop.</returns>
     public DvdStop Start()
     {
-        _registers = new DvdRegisters(_settings);
+        _registers = CreateRegisters();
         _resume = null;
         _lastMenu = null;
 
@@ -185,6 +185,19 @@ internal sealed class DvdVirtualMachine
 
         (_domain, _titleSetNumber, _programChainNumber, _programChain) = (domain, titleSetNumber, number, current);
         return ReturnToLastMenu() ?? Current;
+    }
+
+    private DvdRegisters CreateRegisters()
+    {
+        var registers = new DvdRegisters(_settings);
+        var allowed = ~_disc.ForbiddenRegions & 0x3F;
+        if (allowed != 0 && (registers.GetSystem(DvdRegisters.Regions) & allowed) == 0)
+        {
+            // Some discs look at the region, and only show a complaint in others than their own. Take the first of those.
+            registers.SetSystem(DvdRegisters.Regions, allowed & -allowed);
+        }
+
+        return registers;
     }
 
     // Many discs only play on when they are asked for their menu during a logo before the movie, for example.

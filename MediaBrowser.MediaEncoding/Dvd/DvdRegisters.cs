@@ -21,6 +21,7 @@ internal sealed class DvdRegisters
     public const int TitleProgramChain = 6;
     public const int PartOfTitle = 7;
     public const int HighlightedButton = 8;
+    public const int Regions = 20;
 
     // A looping command list would otherwise never end.
     private const int MaxCommands = 100_000;
@@ -50,7 +51,7 @@ internal sealed class DvdRegisters
         _system[15] = 0x7CFC; // Every audio format
         _system[16] = GetCode(settings.AudioLanguage.TwoLetterCode); // Preferred audio language
         _system[18] = GetCode(settings.SubtitleLanguage.TwoLetterCode); // Preferred subtitle language
-        _system[20] = (ushort)(1 << (settings.DvdRegion - 1)); // Regions, one bit for each
+        SetSystem(Regions, 1 << (settings.DvdRegion - 1)); // One bit for each
     }
 
     /// <summary>
