@@ -520,6 +520,13 @@ namespace MediaBrowser.Controller.Entities
                     VideoType = newVideo.VideoType;
                     updateType |= ItemUpdateType.MetadataImport;
                 }
+
+                // There is none if the disc image couldn't be read this time.
+                if (newVideo.IsoType is not null && IsoType != newVideo.IsoType)
+                {
+                    IsoType = newVideo.IsoType;
+                    updateType |= ItemUpdateType.MetadataImport;
+                }
             }
 
             return updateType;
