@@ -137,7 +137,7 @@ public static class DvdImageReader
         if (duration <= TimeSpan.Zero
             || titleParts.Count == 0
             || titleParts.Any(p => p.Range.End > image.Length)
-            || !StartsWithPackHeader(image, titleParts[0].Range.Start))
+            || !DvdIfo.StartsWithPackHeader(image, titleParts[0].Range.Start / SectorSize))
         {
             return null;
         }
@@ -178,14 +178,6 @@ public static class DvdImageReader
             HasInterleavedCells = interleaved,
             CellStarts = cellStarts
         };
-    }
-
-    private static bool StartsWithPackHeader(Stream image, long offset)
-    {
-        Span<byte> header = stackalloc byte[4];
-        image.Position = offset;
-        image.ReadExactly(header);
-        return header.SequenceEqual(new byte[] { 0x00, 0x00, 0x01, 0xBA });
     }
 
     // Cells that follow on from each other, both on the disc and in time, play as one part.

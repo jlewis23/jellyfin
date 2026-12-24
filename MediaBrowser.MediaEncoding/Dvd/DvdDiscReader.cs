@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using static MediaBrowser.MediaEncoding.Dvd.DvdIfo;
@@ -10,7 +11,7 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// Reads a disc image's IFO files into a <see cref="DvdDisc"/>.
 /// </summary>
 /// <remarks>
-/// IFO files address the video by sector, so the image's file systems never need to be read.
+/// IFO files address the video by sector, so images without a readable file system work, too.
 /// </remarks>
 internal sealed class DvdDiscReader
 {
@@ -24,26 +25,33 @@ internal sealed class DvdDiscReader
 
     private readonly Stream _image;
 
+    // Where the disc's files start, by name.
+    private readonly IReadOnlyDictionary<string, long>? _files;
+
     private int _tableSize;
 
-    private DvdDiscReader(Stream image)
+    private DvdDiscReader(Stream image, IReadOnlyDictionary<string, long>? files)
     {
         _image = image;
+        _files = files;
     }
 
     /// <summary>
     /// Reads every DVD-Video structure in the image, normally one.
     /// </summary>
     /// <param name="image">The image, readable and seekable.</param>
-    /// <returns>The readable discs, in image order.</returns>
+    /// <returns>The readable discs. The one that the image's file system names comes first.</returns>
     public static IEnumerable<DvdDisc> Read(Stream image)
     {
-        foreach (var vmgSector in FindVmgSectors(image).Take(MaxDiscs))
+        var files = DvdFileFinder.FindSectors(image);
+        var named = files.TryGetValue("VIDEO_TS.IFO", out var sector) ? sector : (long?)null;
+        IEnumerable<long> sectors = FindVmgSectors(image);
+        foreach (var vmgSector in (named.HasValue ? sectors.Prepend(named.Value) : sectors).Distinct().Take(MaxDiscs))
         {
             DvdDisc? disc;
             try
             {
-                disc = new DvdDiscReader(image).ReadDisc(vmgSector);
+                disc = new DvdDiscReader(image, vmgSector == named ? files : null).ReadDisc(vmgSector);
             }
             catch (InvalidDataException)
             {
@@ -78,7 +86,7 @@ internal sealed class DvdDiscReader
         return new DvdDisc
         {
             FirstPlay = Lenient(() => ParseFirstPlay(vmg)),
-            MenuVobSector = vmgSector + U32(vmg, 0xC0),
+            MenuVobSector = FindVideo("VIDEO_TS.VOB", vmgSector + U32(vmg, 0xC0)),
             MenuIsWide = IsWide(vmg, 0x100),
             MenuHeight = Height(vmg, 0x100),
             Menus = Lenient(() => ParseMenus(vmg, 0xC8)) ?? [],
@@ -90,7 +98,8 @@ internal sealed class DvdDiscReader
     private DvdTitleSet? ReadTitleSet(long vmgSector, DvdTitleEntry entry)
     {
         // The title table gives each title set's start relative to VIDEO_TS.IFO. Accept an absolute address too.
-        foreach (var sector in new[] { vmgSector + entry.TitleSetSector, entry.TitleSetSector }.Distinct())
+        var named = FindFile(GetTitleSetFile(entry.TitleSetNumber, "0.IFO"));
+        foreach (var sector in new[] { named ?? -1, vmgSector + entry.TitleSetSector, entry.TitleSetSector }.Distinct())
         {
             try
             {
@@ -108,6 +117,13 @@ internal sealed class DvdDiscReader
 
         return null;
     }
+
+    private static string GetTitleSetFile(int titleSet, string end) => string.Create(CultureInfo.InvariantCulture, $"VTS_{titleSet:D2}_{end}");
+
+    private long? FindFile(string name) => _files is not null && _files.TryGetValue(name, out var sector) ? sector : null;
+
+    private long FindVideo(string name, long addressed)
+        => FindFile(name) is { } sector && StartsWithPackHeader(_image, sector) ? sector : addressed;
 
     // Damaged menus shouldn't stop the disc's titles from playing.
     private static T? Lenient<T>(Func<T?> parse)
@@ -192,8 +208,8 @@ internal sealed class DvdDiscReader
         return new DvdTitleSet
         {
             Number = number,
-            MenuVobSector = ifoSector + U32(vts, 0xC0),
-            TitleVobSector = ifoSector + U32(vts, 0xC4),
+            MenuVobSector = FindVideo(GetTitleSetFile(number, "0.VOB"), ifoSector + U32(vts, 0xC0)),
+            TitleVobSector = FindVideo(GetTitleSetFile(number, "1.VOB"), ifoSector + U32(vts, 0xC4)),
             MenuIsWide = IsWide(vts, 0x100),
             MenuHeight = Height(vts, 0x100),
             IsWide = IsWide(vts, 0x200),

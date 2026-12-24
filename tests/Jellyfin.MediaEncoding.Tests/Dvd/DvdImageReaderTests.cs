@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
+using Jellyfin.MediaEncoding.Tests.BdInfo;
 using MediaBrowser.MediaEncoding.Dvd;
 using Xunit;
 
@@ -49,6 +50,35 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             var vob = builder.TitleVobSector(1);
             Assert.Equal([new DvdTitlePart(new DvdByteRange((vob + 10) * SectorSize, (vob + 40) * SectorSize), TimeSpan.FromSeconds(100))], title.Parts);
             Assert.False(title.HasInterleavedCells);
+        }
+
+        [Fact]
+        public void ReadMainTitle_FilesInOtherOrder_FindsThemByName()
+        {
+            var builder = new DvdImageBuilder();
+            var titleSet = builder.AddTitleSet();
+            titleSet.ProgramChains.Add(Chain([1], (Plain, 60, 0, 9)));
+            titleSet.Titles.Add([(1, 1)]);
+            var disc = builder.AddTitle(1, 1).Build();
+            byte[] Sectors(long first, int count) => disc.AsSpan((int)first * SectorSize, count * SectorSize).ToArray();
+            var vmg = Sectors(builder.VmgSector, 2);
+            var vts = Sectors(builder.TitleVobSector(1) - titleSet.TitleVobOffset, 4);
+            var video = Sectors(builder.TitleVobSector(1), 10);
+            Random.Shared.NextBytes(video.AsSpan(SectorSize));
+
+            // Tools that aren't made for discs sort the files, which puts the copies of the IFO files first.
+            var image = UdfImageBuilder.Build(
+                (@"VIDEO_TS\VIDEO_TS.BUP", vmg),
+                (@"VIDEO_TS\VIDEO_TS.IFO", vmg),
+                (@"VIDEO_TS\VTS_01_0.BUP", vts),
+                (@"VIDEO_TS\VTS_01_0.IFO", vts),
+                (@"VIDEO_TS\VTS_01_1.VOB", video));
+
+            var title = Read(image);
+
+            Assert.NotNull(title);
+            var (start, end) = Assert.Single(title.Parts).Range;
+            Assert.Equal(video, image[(int)start..(int)end]);
         }
 
         [Fact]

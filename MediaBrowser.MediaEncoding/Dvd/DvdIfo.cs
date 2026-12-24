@@ -99,6 +99,15 @@ internal static class DvdIfo
     }
 
     /// <summary>
+    /// Checks whether a sector holds video.
+    /// </summary>
+    /// <param name="image">The disc image.</param>
+    /// <param name="sector">The sector.</param>
+    /// <returns><c>true</c> if it starts with an MPEG pack header.</returns>
+    public static bool StartsWithPackHeader(Stream image, long sector)
+        => ReadSectors(image, sector, 1) is { } data && U32(data, 0) == 0x1BA;
+
+    /// <summary>
     /// Reads a language code from stream attributes.
     /// </summary>
     /// <param name="data">The IFO.</param>
