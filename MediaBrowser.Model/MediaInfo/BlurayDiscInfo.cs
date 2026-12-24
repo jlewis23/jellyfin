@@ -65,6 +65,13 @@ public class BlurayDiscInfo
     public IReadOnlyList<BlurayImageClip> ImageClips { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether this is the movie's playlist for sure, on a disc with decoys that play its
+    /// clips in other orders.
+    /// </summary>
+    /// <value><c>true</c> if it is, or <c>false</c> if it is only the longest.</value>
+    public bool IsRecognizedAmongDecoys { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the playlist plays clips over and over, as menus do.
     /// </summary>
     /// <value><c>true</c> if it does.</value>

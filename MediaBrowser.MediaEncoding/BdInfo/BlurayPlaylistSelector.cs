@@ -27,9 +27,11 @@ internal static class BlurayPlaylistSelector
     /// Finds the movie's playlist.
     /// </summary>
     /// <param name="playlists">The disc's playlists, scanned.</param>
+    /// <param name="isRecognized">Whether the movie was told apart from decoys, rather than just being the longest.</param>
     /// <returns>The playlist, or <c>null</c> if none is valid.</returns>
-    public static TSPlaylistFile? Select(IEnumerable<TSPlaylistFile> playlists)
+    public static TSPlaylistFile? Select(IEnumerable<TSPlaylistFile> playlists, out bool isRecognized)
     {
+        isRecognized = false;
         var valid = playlists.Where(p => p.IsValid).OrderByDescending(p => p.TotalLength).ToList();
         if (valid.Count == 0)
         {
@@ -51,6 +53,7 @@ internal static class BlurayPlaylistSelector
         var best = SelectOrder(
             candidates.ConvertAll(p => (IReadOnlyList<string>)GetClips(p).Select(c => c.Name).ToList()),
             name => BlurayImageClipReader.ReadClip(clips[name].FileInfo.OpenRead, clip => TrueHdClock.Read(clip, pid.Value)));
+        isRecognized = best.HasValue;
         return candidates[best ?? 0];
     }
 

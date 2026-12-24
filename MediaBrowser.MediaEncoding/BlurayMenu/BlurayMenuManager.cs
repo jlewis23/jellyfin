@@ -292,8 +292,14 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             return false;
         }
 
-        // The same clips in the same order would be the movie too, but other clips are another cut of it.
-        return movie.ClipNames.All(playlist.ClipNames.Contains);
+        if (!movie.ClipNames.All(playlist.ClipNames.Contains))
+        {
+            // Other clips are another cut of it.
+            return false;
+        }
+
+        // In another order, they are a decoy. But if nothing told the movie from its decoys, the disc knows better.
+        return movie.IsRecognizedAmongDecoys || playlist.ClipNames.Where(movie.ClipNames.Contains).SequenceEqual(movie.ClipNames);
     }
 
     /// <summary>

@@ -12,7 +12,7 @@ namespace Jellyfin.MediaEncoding.Tests.BlurayMenu;
 
 public class BlurayMenuManagerTests
 {
-    private static readonly BlurayDiscInfo _movie = CreatePlaylist("00001.MPLS", 1, 2, 3, 4);
+    private static readonly BlurayDiscInfo _movie = CreateMovie(true);
 
     // TrueHD sound comes with an AC-3 version that has the same packet id.
     private static readonly MediaStreamType[] _types =
@@ -51,6 +51,13 @@ public class BlurayMenuManagerTests
     [InlineData(9)]
     public void IsMovie_OtherVideo_ReturnsFalse(params int[] clips)
         => Assert.False(BlurayMenuManager.IsMovie(CreatePlaylist("00003.MPLS", clips), _movie));
+
+    [Theory]
+    [InlineData(true, 1, 2, 3, 4)]
+    [InlineData(true, 9, 1, 2, 3, 4)] // After a logo
+    [InlineData(false, 1, 3, 2, 4)]
+    public void IsMovie_NobodyKnowsRightOrder_LeavesItToTheDisc(bool expected, params int[] clips)
+        => Assert.Equal(expected, BlurayMenuManager.IsMovie(CreatePlaylist("00002.MPLS", clips), CreateMovie(false)));
 
     [Fact]
     public void IsMovie_MovieInOneClip_OnlyMatchesItsPlaylist()
@@ -146,6 +153,13 @@ public class BlurayMenuManagerTests
         await Task.Delay(20, TestContext.Current.CancellationToken);
         await sessions[0].StreamUpdates(Stream.Null, new CancellationToken(true));
         Assert.Same(sessions[1], BlurayMenuManager.FindExpendable(sessions, Guid.NewGuid(), start + TimeSpan.FromMinutes(1)));
+    }
+
+    private static BlurayDiscInfo CreateMovie(bool isRecognized)
+    {
+        var movie = CreatePlaylist("00001.MPLS", 1, 2, 3, 4);
+        movie.IsRecognizedAmongDecoys = isRecognized;
+        return movie;
     }
 
     private static BlurayDiscInfo CreatePlaylist(string name, params int[] clips)

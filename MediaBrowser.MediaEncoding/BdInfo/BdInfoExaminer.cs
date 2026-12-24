@@ -45,14 +45,17 @@ public class BdInfoExaminer : IBlurayExaminer
         // directly, the way VLC's libbluray does, instead of mounting or extracting it.
         if (File.Exists(path))
         {
-            return GetImageInfo(path, disc => BlurayPlaylistSelector.Select(ReadPlaylists(disc)));
+            var isRecognized = false;
+            var info = GetImageInfo(path, disc => BlurayPlaylistSelector.Select(ReadPlaylists(disc), out isRecognized));
+            info.IsRecognizedAmongDecoys = isRecognized;
+            return info;
         }
 
         var bdrom = new BDROM(BdInfoDirectoryInfo.FromFileSystemPath(_fileSystem, path));
 
         bdrom.Scan();
 
-        return BuildDiscInfo(BlurayPlaylistSelector.Select(bdrom.PlaylistFiles.Values), false);
+        return BuildDiscInfo(BlurayPlaylistSelector.Select(bdrom.PlaylistFiles.Values, out _), false);
     }
 
     /// <inheritdoc />
