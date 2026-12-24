@@ -1574,6 +1574,12 @@ namespace MediaBrowser.Model.Dlna
 
         private static SubtitleProfile? GetExternalSubtitleProfile(MediaSourceInfo mediaSource, MediaStream subtitleStream, SubtitleProfile[] subtitleProfiles, PlayMethod playMethod, ITranscoderSupport transcoderSupport, bool allowConversion)
         {
+            // These titles only exist while the disc's menu is open, so nothing keeps their subtitles.
+            if (mediaSource.IsOtherDiscTitle)
+            {
+                return null;
+            }
+
             foreach (var profile in subtitleProfiles)
             {
                 if (profile.Method != SubtitleDeliveryMethod.External && profile.Method != SubtitleDeliveryMethod.Hls)

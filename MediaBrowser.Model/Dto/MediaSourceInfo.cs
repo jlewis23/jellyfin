@@ -108,6 +108,12 @@ namespace MediaBrowser.Model.Dto
         /// </summary>
         public int? BlurayPlaylistNumber { get; set; }
 
+        /// <summary>
+        /// Gets a value indicating whether this is one of a disc's other titles, which its menu started.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsOtherDiscTitle => DvdTitleNumber.HasValue || BlurayPlaylistNumber.HasValue;
+
         public Video3DFormat? Video3DFormat { get; set; }
 
         public IReadOnlyList<MediaStream> MediaStreams { get; set; }
