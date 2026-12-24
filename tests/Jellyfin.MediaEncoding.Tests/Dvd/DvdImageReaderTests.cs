@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using MediaBrowser.MediaEncoding.Dvd;
@@ -48,6 +49,51 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             var vob = builder.TitleVobSector(1);
             Assert.Equal([new DvdTitlePart(new DvdByteRange((vob + 10) * SectorSize, (vob + 40) * SectorSize), TimeSpan.FromSeconds(100))], title.Parts);
             Assert.False(title.HasInterleavedCells);
+        }
+
+        [Fact]
+        public void Read_MenusListSameDataOverAndOver_LeavesThemOut()
+        {
+            const int Languages = 99;
+            const int Menus = 1000;
+            const int Cells = 255;
+            var builder = new DvdImageBuilder();
+            var titleSet = builder.AddTitleSet();
+            titleSet.ProgramChains.Add(Chain([1], (Plain, 60, 0, 9)));
+            titleSet.Titles.Add([(1, 1)]);
+            var image = builder.AddTitle(1, 1).Build();
+
+            // Every language has the same list of menus, and every menu in it is the same program chain.
+            var ifo = image.AsSpan(builder.VmgSector * SectorSize);
+            BinaryPrimitives.WriteInt32BigEndian(ifo[0x1C..], 9); // Last sector of the IFO
+            BinaryPrimitives.WriteInt32BigEndian(ifo[0xC8..], 2); // Sector of the menu table
+            var table = ifo[(2 * SectorSize)..];
+            const int Menu = 8 + (Languages * 8);
+            BinaryPrimitives.WriteInt16BigEndian(table, Languages);
+            for (var i = 1; i <= Languages; i++)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(table[((i * 8) + 4)..], Menu);
+            }
+
+            const int ProgramChain = 8 + (Menus * 8);
+            BinaryPrimitives.WriteInt16BigEndian(table[Menu..], Menus);
+            for (var i = 1; i <= Menus; i++)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(table[(Menu + (i * 8) + 4)..], ProgramChain);
+            }
+
+            var chain = table[(Menu + ProgramChain)..];
+            chain[3] = Cells;
+            BinaryPrimitives.WriteInt16BigEndian(chain[0xE6..], 0xEC);
+            BinaryPrimitives.WriteInt16BigEndian(chain[0xE8..], 0xEC);
+
+            using var stream = new MemoryStream(image, false);
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            var disc = Assert.Single(DvdDiscReader.Read(stream));
+
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocated, 0, 200_000_000);
+            Assert.Empty(disc.Menus);
+            Assert.NotNull(DvdImageReader.ReadMainTitle(disc, stream));
         }
 
         [Fact]

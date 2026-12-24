@@ -12,8 +12,25 @@ namespace MediaBrowser.MediaEncoding.Dvd;
 /// <remarks>
 /// IFO files address the video by sector, so the image's file systems never need to be read.
 /// </remarks>
-internal static class DvdDiscReader
+internal sealed class DvdDiscReader
 {
+    // Next to the disc itself, the image holds a copy of VIDEO_TS.IFO.
+    private const int MaxDiscs = 8;
+
+    private const int MaxTitles = 99;
+
+    // The tables of real discs are far smaller. Those of a damaged one can list the same data over and over.
+    private const int MaxTableSize = 16 * 1024 * 1024;
+
+    private readonly Stream _image;
+
+    private int _tableSize;
+
+    private DvdDiscReader(Stream image)
+    {
+        _image = image;
+    }
+
     /// <summary>
     /// Reads every DVD-Video structure in the image, normally one.
     /// </summary>
@@ -21,12 +38,12 @@ internal static class DvdDiscReader
     /// <returns>The readable discs, in image order.</returns>
     public static IEnumerable<DvdDisc> Read(Stream image)
     {
-        foreach (var vmgSector in FindVmgSectors(image))
+        foreach (var vmgSector in FindVmgSectors(image).Take(MaxDiscs))
         {
             DvdDisc? disc;
             try
             {
-                disc = ReadDisc(image, vmgSector);
+                disc = new DvdDiscReader(image).ReadDisc(vmgSector);
             }
             catch (InvalidDataException)
             {
@@ -40,9 +57,9 @@ internal static class DvdDiscReader
         }
     }
 
-    private static DvdDisc? ReadDisc(Stream image, long vmgSector)
+    private DvdDisc? ReadDisc(long vmgSector)
     {
-        var vmg = ReadIfo(image, vmgSector, VmgSignature);
+        var vmg = ReadIfo(_image, vmgSector, VmgSignature);
         if (vmg is null)
         {
             return null;
@@ -52,7 +69,7 @@ internal static class DvdDiscReader
         var titleSets = new Dictionary<int, DvdTitleSet>();
         foreach (var entry in titles.DistinctBy(t => t.TitleSetNumber))
         {
-            if (ReadTitleSet(image, vmgSector, entry) is { } titleSet)
+            if (ReadTitleSet(vmgSector, entry) is { } titleSet)
             {
                 titleSets[entry.TitleSetNumber] = titleSet;
             }
@@ -70,14 +87,14 @@ internal static class DvdDiscReader
         };
     }
 
-    private static DvdTitleSet? ReadTitleSet(Stream image, long vmgSector, DvdTitleEntry entry)
+    private DvdTitleSet? ReadTitleSet(long vmgSector, DvdTitleEntry entry)
     {
         // The title table gives each title set's start relative to VIDEO_TS.IFO. Accept an absolute address too.
         foreach (var sector in new[] { vmgSector + entry.TitleSetSector, entry.TitleSetSector }.Distinct())
         {
             try
             {
-                var vts = ReadIfo(image, sector, VtsSignature);
+                var vts = ReadIfo(_image, sector, VtsSignature);
                 if (vts is not null)
                 {
                     return ParseTitleSet(vts, sector, entry.TitleSetNumber);
@@ -107,7 +124,7 @@ internal static class DvdDiscReader
     }
 
     // The first-play program chain is addressed by byte, not by sector.
-    private static DvdProgramChain? ParseFirstPlay(byte[] vmg)
+    private DvdProgramChain? ParseFirstPlay(byte[] vmg)
     {
         var offset = U32(vmg, 0x84);
         return offset > 0 && offset < vmg.Length ? ParseProgramChain(vmg, (int)offset) : null;
@@ -117,7 +134,7 @@ internal static class DvdDiscReader
     private static List<DvdTitleEntry> ParseTitles(byte[] vmg)
     {
         var table = Table(vmg, 0xC4);
-        var count = U16(vmg, table);
+        var count = Math.Min(U16(vmg, table), MaxTitles);
         var titles = new List<DvdTitleEntry>(count);
         for (var i = 0; i < count; i++)
         {
@@ -129,7 +146,7 @@ internal static class DvdDiscReader
     }
 
     // VTS_nn_0.IFO: a title set's tracks, its titles' chapters (VTS_PTT_SRPT) and program chains (VTS_PGCIT).
-    private static DvdTitleSet ParseTitleSet(byte[] vts, long ifoSector, int number)
+    private DvdTitleSet ParseTitleSet(byte[] vts, long ifoSector, int number)
     {
         var audio = new List<DvdStreamAttributes>();
         for (var i = 0; i < Math.Min(U16(vts, 0x202), 8); i++)
@@ -157,6 +174,7 @@ internal static class DvdDiscReader
             var parts = new List<DvdPartOfTitle>();
             for (var p = start; p + 4 <= end; p += 4)
             {
+                CountTableSize(4);
                 parts.Add(new DvdPartOfTitle(U16(vts, (int)p), U16(vts, (int)p + 2)));
             }
 
@@ -195,7 +213,7 @@ internal static class DvdDiscReader
     private static int Height(byte[] ifo, int offset) => ((U8(ifo, offset) >> 4) & 3) == 1 ? 576 : 480;
 
     // The menu table (PGCI_UT) holds one set of program chains for each menu language.
-    private static List<DvdMenuLanguageUnit> ParseMenus(byte[] ifo, int pointerOffset)
+    private List<DvdMenuLanguageUnit> ParseMenus(byte[] ifo, int pointerOffset)
     {
         var units = new List<DvdMenuLanguageUnit>();
         if (OptionalTable(ifo, pointerOffset) is not { } table)
@@ -226,10 +244,11 @@ internal static class DvdDiscReader
         return units;
     }
 
-    private static DvdProgramChain ParseProgramChain(byte[] data, int pgc)
+    private DvdProgramChain ParseProgramChain(byte[] data, int pgc)
     {
         int programCount = U8(data, pgc + 2);
         int cellCount = U8(data, pgc + 3);
+        CountTableSize(0xEC + (cellCount * 24));
 
         var audioControl = new int[8];
         for (var i = 0; i < audioControl.Length; i++)
@@ -290,6 +309,7 @@ internal static class DvdDiscReader
             {
                 var target = kind switch { 0 => pre, 1 => post, _ => cellCommands };
                 var count = U16(data, pgc + commandTable + (kind * 2));
+                CountTableSize(count * 8);
                 for (var i = 0; i < count; i++, next += 8)
                 {
                     target.Add(new DvdCommand(U64(data, next)));
@@ -312,5 +332,14 @@ internal static class DvdDiscReader
             GoUpProgramChain = U16(data, pgc + 0xA0),
             StillTime = U8(data, pgc + 0xA2)
         };
+    }
+
+    private void CountTableSize(int bytes)
+    {
+        _tableSize += bytes;
+        if (_tableSize > MaxTableSize)
+        {
+            throw new InvalidDataException("The disc's tables list too much.");
+        }
     }
 }
