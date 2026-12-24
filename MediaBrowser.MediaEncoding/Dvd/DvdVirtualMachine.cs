@@ -74,11 +74,14 @@ internal sealed class DvdVirtualMachine
     {
         get
         {
+            if (!_registers.IsSubtitleTrackSet)
+            {
+                return null;
+            }
+
             // The number comes with a bit that says whether to show it.
             var track = _registers.GetSystem(DvdRegisters.SubtitleTrack);
-            return !_registers.IsSubtitleTrackSet ? null
-                : (track & 0x40) != 0 && (track & 0x3F) < 32 ? track & 0x3F
-                : -1;
+            return (track & 0x40) != 0 && (track & 0x3F) < 32 ? track & 0x3F : -1;
         }
     }
 

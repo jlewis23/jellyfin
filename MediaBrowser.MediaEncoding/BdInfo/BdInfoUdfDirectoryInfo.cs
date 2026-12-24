@@ -58,7 +58,7 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
         }
     }
 
-    private static bool IsHidden(string path) => Path.GetFileName(path).StartsWith('.');
+    private static bool IsHidden(string path) => Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal);
 
     /// <inheritdoc />
     public IDirectoryInfo[] GetDirectories()
