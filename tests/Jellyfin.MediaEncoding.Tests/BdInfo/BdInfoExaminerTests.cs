@@ -21,7 +21,7 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
         private const byte Audio = 0x81; // AC-3
 
         [Fact]
-        public void ReadPlaylists_OnlyOpensWhatTheyNeed()
+        public void ReadPlaylist_OnlyOpensWhatItNeeds()
         {
             var root = new Folder("DISC", null);
             var disc = root.Add("BDMV");
@@ -44,7 +44,8 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             streams.Files = [new DiscFile("00010.m2ts", null), new DiscFile("00020.m2ts", null), new DiscFile("00030.m2ts", null)];
 
             var bdrom = new BDROM(root);
-            var playlist = Assert.Single(BdInfoExaminer.ReadPlaylists(bdrom, bdrom.PlaylistFiles.Values.Where(p => p.Name == "00001.MPLS")));
+            var playlist = bdrom.PlaylistFiles["00001.MPLS"];
+            BdInfoExaminer.ReadPlaylist(bdrom, playlist, []);
 
             Assert.Equal(610, playlist.TotalLength);
             Assert.Equal(["00010.M2TS", "00020.M2TS"], playlist.StreamClips.Select(c => c.Name));
@@ -106,6 +107,18 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             {
                 CultureInfo.CurrentCulture = before;
             }
+        }
+
+        [Fact]
+        public void GetDiscInfo_ExtraIsMissing_ReadsMovie()
+        {
+            var image = UdfImageBuilder.Build(
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist(("00555", 700))),
+                (@"BDMV\PLAYLIST\00002.mpls", CreatePlaylist(("00010", 600))),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video))),
+                (@"BDMV\STREAM\00010.m2ts", CreateClip(1)));
+
+            Assert.Equal("00002.MPLS", GetDiscInfo(image).PlaylistName);
         }
 
         private static BlurayDiscInfo GetDiscInfo(byte[] image)

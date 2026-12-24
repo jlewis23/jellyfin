@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using BDInfo;
 using DiscUtils.Udf;
 using Jellyfin.Extensions;
@@ -44,7 +45,7 @@ public class BdInfoExaminer : IBlurayExaminer
         // directly, the way VLC's libbluray does, instead of mounting or extracting it.
         if (File.Exists(path))
         {
-            return GetImageInfo(path, disc => BlurayPlaylistSelector.Select(ReadPlaylists(disc, disc.PlaylistFiles.Values)));
+            return GetImageInfo(path, disc => BlurayPlaylistSelector.Select(ReadPlaylists(disc)));
         }
 
         var bdrom = new BDROM(BdInfoDirectoryInfo.FromFileSystemPath(_fileSystem, path));
@@ -60,37 +61,66 @@ public class BdInfoExaminer : IBlurayExaminer
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var name = string.Create(CultureInfo.InvariantCulture, $"{playlist:D5}.MPLS");
-        var info = GetImageInfo(path, disc => ReadPlaylists(disc, disc.PlaylistFiles.Values.Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault());
+        var info = GetImageInfo(path, disc =>
+        {
+            var file = disc.PlaylistFiles.Values.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (file is not null)
+            {
+                ReadPlaylist(disc, file, []);
+            }
+
+            return file;
+        });
         BlurayMenuLoop.Shorten(info);
         return info;
     }
 
     /// <summary>
-    /// Reads playlists of a disc image, and what they need to know about their clips.
+    /// Reads a playlist of a disc image, and what it needs to know about its clips.
     /// </summary>
     /// <remarks>
     /// Scanning the whole disc would also look into every clip for details of its tracks. That takes gigabytes of
     /// memory, and ffprobe finds the same details when it opens the image.
     /// </remarks>
     /// <param name="disc">The disc.</param>
-    /// <param name="playlists">The playlists to read.</param>
-    /// <returns>The playlists.</returns>
-    internal static List<TSPlaylistFile> ReadPlaylists(BDROM disc, IEnumerable<TSPlaylistFile> playlists)
+    /// <param name="playlist">The playlist.</param>
+    /// <param name="clips">The clips that are known already.</param>
+    internal static void ReadPlaylist(BDROM disc, TSPlaylistFile playlist, HashSet<TSStreamClipFile> clips)
     {
-        var read = playlists.ToList();
-        var clips = new HashSet<TSStreamClipFile>();
-        foreach (var playlist in read)
+        playlist.Scan(disc.StreamFiles, disc.StreamClipFiles);
+        foreach (var clip in playlist.StreamClips)
         {
-            playlist.Scan(disc.StreamFiles, disc.StreamClipFiles);
-            foreach (var clip in playlist.StreamClips)
+            if (clips.Add(clip.StreamClipFile))
             {
-                if (clips.Add(clip.StreamClipFile))
-                {
-                    clip.StreamClipFile.Scan();
-                }
+                clip.StreamClipFile.Scan();
             }
+        }
 
-            playlist.Initialize();
+        playlist.Initialize();
+    }
+
+    private static List<TSPlaylistFile> ReadPlaylists(BDROM disc)
+    {
+        var read = new List<TSPlaylistFile>();
+        var clips = new HashSet<TSStreamClipFile>();
+        Exception? firstError = null;
+        foreach (var playlist in disc.PlaylistFiles.Values)
+        {
+            try
+            {
+                ReadPlaylist(disc, playlist, clips);
+                read.Add(playlist);
+            }
+            catch (Exception ex) when (ex is not IOException)
+            {
+                // The disc can still list extras that somebody has left out of the image, for example.
+                firstError ??= ex;
+            }
+        }
+
+        if (read.Count == 0 && firstError is not null)
+        {
+            ExceptionDispatchInfo.Throw(firstError);
         }
 
         return read;
