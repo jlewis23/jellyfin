@@ -462,7 +462,8 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
             environment["BD_DEBUG_MASK"] = debugMask;
         }
 
-        using var image = File.OpenHandle(path);
+        // The menu can stay open for hours. Nobody should have to wait for that to rename the image, or to delete it.
+        using var image = File.OpenHandle(path, share: FileShare.Read | FileShare.Delete);
         return AppContainerProcess.Start(
             container,
             ProgramPath,
