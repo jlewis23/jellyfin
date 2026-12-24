@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using MediaBrowser.MediaEncoding.Dvd;
@@ -17,12 +18,24 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
             Assert.Equal(
                 "ffconcat version 1.0\n"
                 + "stream\nexact_stream_id 0x1e0\n"
-                + "stream\nexact_stream_id 0x80\nstream_meta language eng\n"
-                + "stream\nexact_stream_id 0x81\nstream_meta title Commentary\n"
+                + "stream\nexact_stream_id 0x80\nstream_codec ac3\nstream_meta language eng\n"
+                + "stream\nexact_stream_id 0x81\nstream_codec ac3\nstream_meta title Commentary\n"
                 + "stream\nexact_stream_id 0x20\nstream_codec dvd_subtitle\nstream_extradata " + header + "\nstream_meta language fre\n"
                 + "file 'subfile,,start,2048,end,4096,,:/media/It'\\''s a disc.iso'\nduration 10.5\n"
                 + "file 'subfile,,start,8192,end,10240,,:/media/It'\\''s a disc.iso'\nduration 5\n",
                 script);
+        }
+
+        [Theory]
+        [InlineData(0x87, "ac3")]
+        [InlineData(0x88, "dts")]
+        [InlineData(0xA0, "pcm_dvd")]
+        [InlineData(0x1C0, "mp2")]
+        public void Create_TellsKindOfSound(int streamId, string codec)
+        {
+            var title = CreateTitle([new DvdTrackInfo(streamId, false, null, false, 0)]);
+
+            Assert.Contains($"\nexact_stream_id 0x{streamId:x}\nstream_codec {codec}\nfile ", DvdConcatScript.Create("/disc.iso", title, code => code, null), StringComparison.Ordinal);
         }
 
         [Fact]
@@ -79,7 +92,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         public void CanJoinParts_PathHasSeparator_NeedsNewerFfmpeg(string path, string? version, bool expected)
             => Assert.Equal(expected, DvdConcatScript.CanJoinParts(path, version is null ? null : Version.Parse(version)));
 
-        private static DvdTitleInfo CreateTitle()
+        private static DvdTitleInfo CreateTitle(IReadOnlyList<DvdTrackInfo>? tracks = null)
         {
             var palette = new uint[16];
             Array.Fill(palette, 0x108080u); // black
@@ -94,7 +107,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
                     new DvdTitlePart(new DvdByteRange(2048, 4096), TimeSpan.FromSeconds(10.5)),
                     new DvdTitlePart(new DvdByteRange(8192, 10240), TimeSpan.FromSeconds(5))
                 ],
-                Tracks =
+                Tracks = tracks ??
                 [
                     new DvdTrackInfo(0x80, false, "en", false, 0),
                     new DvdTrackInfo(0x81, false, null, true, 1),

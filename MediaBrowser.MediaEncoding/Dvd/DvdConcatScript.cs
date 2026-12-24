@@ -61,9 +61,10 @@ internal static class DvdConcatScript
                 continue;
             }
 
+            // ffmpeg can't tell by itself if a track only starts later in the title.
+            script.Append("stream_codec ").Append(GetCodec(track)).Append('\n');
             if (track.IsSubtitle)
             {
-                script.Append("stream_codec dvd_subtitle\n");
                 script.Append("stream_extradata ").Append(GetSubtitleHeader(title)).Append('\n');
             }
 
@@ -148,6 +149,16 @@ internal static class DvdConcatScript
         => script.Append(CultureInfo.InvariantCulture, $"stream\nexact_stream_id 0x{id:x}\n");
 
     private static bool CanDescribeTracks(Version? ffmpegVersion) => ffmpegVersion is null || ffmpegVersion >= _minDescriptionVersion;
+
+    private static string GetCodec(DvdTrackInfo track)
+        => track switch
+        {
+            { IsSubtitle: true } => "dvd_subtitle",
+            { StreamId: >= 0x1C0 } => "mp2",
+            { StreamId: >= 0xA0 } => "pcm_dvd",
+            { StreamId: >= 0x88 } => "dts",
+            _ => "ac3"
+        };
 
     // The colours live in the IFO, not in the video. ffmpeg takes them in the form of a VobSub .idx header.
     private static string GetSubtitleHeader(DvdTitleInfo title)
