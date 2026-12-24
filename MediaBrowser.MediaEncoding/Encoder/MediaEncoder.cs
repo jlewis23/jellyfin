@@ -515,8 +515,9 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 return GetScriptArgument("bluray", BlurayConcatScript.Create(inputFile, playlist.ImageClips, playlist.StreamPids));
             }
 
+            // Files next to the image, such as subtitles, are ordinary ones.
             var prefix = "file";
-            if (mediaSource.IsoType == IsoType.BluRay)
+            if (mediaSource.IsoType == IsoType.BluRay && string.Equals(inputFile, mediaSource.Path, StringComparison.Ordinal))
             {
                 prefix = "bluray";
             }

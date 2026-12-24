@@ -164,6 +164,14 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Fact]
+        public void GetInputArgument_FileNextToImage_IsOrdinaryFile()
+        {
+            var subtitles = _imagePath + ".mks";
+
+            Assert.Equal($"file:\"{subtitles}\"", _encoder.GetInputArgument(subtitles, BlurayImage()));
+        }
+
+        [Fact]
         public void GetDiscImageInputOptions_LinkedImageChanges_ScansDiscAgain()
         {
             var link = _imagePath + ".link";
