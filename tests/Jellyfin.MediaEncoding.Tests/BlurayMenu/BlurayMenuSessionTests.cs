@@ -119,6 +119,30 @@ public class BlurayMenuSessionTests
     }
 
     [Fact]
+    public async Task Send_ProcessDoesNotRead_OnlyBlocksSender()
+    {
+        // It has room for one byte.
+        var commands = new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+        var session = CreateSession(Guid.NewGuid(), commands.Writer.AsStream());
+        session.StartPlaylist();
+        var sending = Task.Run(() => session.Leave(null, "menu"), TestContext.Current.CancellationToken);
+        Assert.NotSame(sending, await Task.WhenAny(sending, Task.Delay(200, TestContext.Current.CancellationToken)));
+
+        var others = Task.Run(
+            () =>
+            {
+                session.Publish("V\u0005\0\0\0video"u8.ToArray());
+                Assert.NotNull(session.IdleSince);
+                session.Dispose();
+            },
+            TestContext.Current.CancellationToken);
+        await others.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        await commands.Reader.CompleteAsync();
+        await sending;
+    }
+
+    [Fact]
     public async Task IsAbandoned_AppIsGone_AllowsLongerDuringTitles()
     {
         var session = CreateSession(Guid.NewGuid());

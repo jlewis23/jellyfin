@@ -35,13 +35,16 @@ internal sealed class BlurayMenuSession : IDisposable
     private static readonly TimeSpan _titleReconnectTime = TimeSpan.FromHours(12);
 
     private readonly Lock _lock = new();
+
+    // The process may not read what it gets. Only those who send something may have to wait for that.
+    private readonly Lock _sendLock = new();
     private Channel<byte[]>? _updates;
     private DateTime? _idleSince = DateTime.UtcNow;
     private byte[]? _shown;
     private int _version;
     private int? _leftVersion;
     private bool _isTitle;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BlurayMenuSession"/> class.
@@ -136,7 +139,7 @@ internal sealed class BlurayMenuSession : IDisposable
     /// <param name="command">The command.</param>
     public void Send(string command)
     {
-        lock (_lock)
+        lock (_sendLock)
         {
             if (_isDisposed)
             {
@@ -148,7 +151,7 @@ internal sealed class BlurayMenuSession : IDisposable
                 Process.Input.Write(Encoding.ASCII.GetBytes(command + "\n"));
                 Process.Input.Flush();
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 // It ended.
             }
@@ -196,9 +199,9 @@ internal sealed class BlurayMenuSession : IDisposable
                 // An app that was gone during the title is about to connect again.
                 _idleSince = DateTime.UtcNow;
             }
-
-            Send(command);
         }
+
+        Send(command);
     }
 
     /// <summary>
