@@ -121,6 +121,19 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             Assert.Equal("00002.MPLS", GetDiscInfo(image).PlaylistName);
         }
 
+        [Fact]
+        public void GetDiscInfo_SeveralAngles_ListsVideoOnce()
+        {
+            var image = UdfImageBuilder.Build(
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist([("00010", 600)], "00020")),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video), (0x1100, Audio))),
+                (@"BDMV\CLIPINF\00020.clpi", CreateClipInfo((0x1011, Video), (0x1100, Audio))),
+                (@"BDMV\STREAM\00010.m2ts", CreateClip(1)),
+                (@"BDMV\STREAM\00020.m2ts", CreateClip(1)));
+
+            Assert.Equal([0x1011, 0x1100], GetDiscInfo(image).StreamPids);
+        }
+
         private static BlurayDiscInfo GetDiscInfo(byte[] image)
         {
             var path = Path.Join(Path.GetTempPath(), Path.GetRandomFileName());
@@ -148,13 +161,16 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             return clip;
         }
 
-        private static byte[] CreatePlaylist(params (string Clip, int Seconds)[] items)
+        private static byte[] CreatePlaylist(params (string Clip, int Seconds)[] items) => CreatePlaylist(items, null);
+
+        private static byte[] CreatePlaylist((string Clip, int Seconds)[] items, string? otherAngle)
         {
             using var file = new MemoryStream();
             using var writer = new BigEndianWriter(file);
             writer.Text("MPLS0200");
             writer.Number(0x40); // Where the items are
-            var chapters = 0x40 + 10 + (items.Length * 52);
+            var itemLength = otherAngle is null ? 50 : 62;
+            var chapters = 0x40 + 10 + (items.Length * (2 + itemLength));
             writer.Number(chapters);
             writer.Skip(0x40 - 16);
 
@@ -164,12 +180,19 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             writer.Skip(2);
             foreach (var (clip, seconds) in items)
             {
-                writer.Short(50); // Length of the rest of the item
+                writer.Short(itemLength); // Length of the rest of the item
                 writer.Text(clip + "M2TS");
-                writer.Skip(3);
+                writer.Bytes(0, (byte)(otherAngle is null ? 0 : 0x10), 0);
                 writer.Number(0);
                 writer.Number(seconds * 45_000);
                 writer.Skip(12);
+                if (otherAngle is not null)
+                {
+                    writer.Bytes(2, 0); // The number of angles
+                    writer.Text(otherAngle + "M2TS");
+                    writer.Skip(1);
+                }
+
                 writer.Short(14); // Length of the track list, which is empty
                 writer.Skip(14);
                 writer.Skip(2);

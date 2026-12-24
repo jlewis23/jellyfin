@@ -167,8 +167,9 @@ public class BdInfoExaminer : IBlurayExaminer
 
         outputStream.RunTimeTicks = TimeSpan.FromSeconds(playlist.TotalLength).Ticks;
 
+        // BDInfo lists the video once more for every other angle.
         var sortedStreams = isDiscImage
-            ? playlist.SortedStreams.OrderBy(s => s.PID).ToList()
+            ? playlist.SortedStreams.Where(s => s.AngleIndex == 0).OrderBy(s => s.PID).ToList()
             : playlist.SortedStreams;
         var mediaStreams = new List<MediaStream>(sortedStreams.Count);
         var streamPids = new List<int>(sortedStreams.Count);
