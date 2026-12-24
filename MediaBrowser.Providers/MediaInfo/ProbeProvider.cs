@@ -151,6 +151,16 @@ namespace MediaBrowser.Providers.MediaInfo
                 return true;
             }
 
+            // Older versions took any video that ffprobe found in a disc image for the movie, and that video's container for
+            // the image's.
+            if (video is { VideoType: VideoType.Iso, IsPlaceHolder: false }
+                && item.IsFileProtocol
+                && !string.Equals(item.Container, "iso", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogDebug("Refreshing {ItemPath} because an older version read the disc image.", item.Path);
+                return true;
+            }
+
             if (video is not null
                 && item.SupportsLocalMetadata
                 && !video.IsPlaceHolder)
