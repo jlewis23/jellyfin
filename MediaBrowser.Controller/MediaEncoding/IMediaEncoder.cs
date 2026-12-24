@@ -275,6 +275,33 @@ namespace MediaBrowser.Controller.MediaEncoding
         string GetInputPathArgument(string path, MediaSourceInfo mediaSource);
 
         /// <summary>
+        /// Gets the ffmpeg input options a disc image needs, to be placed before its <c>-i</c>.
+        /// They select the same title that Jellyfin read the disc's chapters and tracks from, so playback
+        /// matches the library entry.
+        /// </summary>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <returns>The input options, or an empty string when none are needed.</returns>
+        string GetDiscImageInputOptions(MediaSourceInfo mediaSource);
+
+        /// <summary>
+        /// Checks whether the sound of a disc image starts late, pauses, or ends well before its picture. Players can
+        /// stop there, so it needs to be filled up with silence.
+        /// </summary>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="audioStream">The audio stream.</param>
+        /// <returns><c>true</c> if it does, or <c>false</c> if it doesn't or the source isn't a disc image.</returns>
+        bool NeedsSilence(MediaSourceInfo mediaSource, MediaStream audioStream);
+
+        /// <summary>
+        /// Checks whether a disc image has no sound yet at a position where playback starts.
+        /// </summary>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="audioStream">The audio stream.</param>
+        /// <param name="position">The position.</param>
+        /// <returns><c>true</c> if its sound starts later, or <c>false</c> if it doesn't or the source isn't a disc image.</returns>
+        bool StartsWithSilence(MediaSourceInfo mediaSource, MediaStream audioStream, TimeSpan position);
+
+        /// <summary>
         /// Generates a FFmpeg concat config for the source.
         /// </summary>
         /// <param name="source">The <see cref="MediaSourceInfo"/>.</param>

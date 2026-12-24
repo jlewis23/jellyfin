@@ -151,6 +151,33 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             Assert.Equal(expectedIndex, mediaInfo.DefaultAudioStreamIndex);
         }
 
+        [Theory]
+        [InlineData(null, 2)]
+        [InlineData(3, 1)]
+        public void SetDefaultAudioStreamIndex_OtherTitleOfDisc_IgnoresTrackOfMovie(int? dvdTitle, int expectedIndex)
+        {
+            _mockUserDataManager
+                .Setup(m => m.GetUserData(It.IsAny<User>(), It.IsAny<BaseItem>()))
+                .Returns(new UserItemData { Key = "key", AudioStreamIndex = 2 });
+            _user.RememberAudioSelections = true;
+            _user.AudioLanguagePreference = null;
+            _user.PlayDefaultAudioTrack = true;
+            var mediaInfo = new MediaSourceInfo
+            {
+                DvdTitleNumber = dvdTitle,
+                MediaStreams = new MediaStream[]
+                {
+                    new() { Index = 0, Type = MediaStreamType.Video },
+                    new() { Index = 1, Type = MediaStreamType.Audio, Language = "eng" },
+                    new() { Index = 2, Type = MediaStreamType.Audio, Language = "eng" }
+                }
+            };
+
+            _mediaSourceManager.SetDefaultAudioAndSubtitleStreamIndices(_item, mediaInfo, _user);
+
+            Assert.Equal(expectedIndex, mediaInfo.DefaultAudioStreamIndex);
+        }
+
         [Fact]
         public void SetDefaultAudioStreamIndex_VariantPreference_MatchesBaseCodeTrack()
         {

@@ -92,6 +92,28 @@ namespace MediaBrowser.Model.Dto
 
         public IsoType? IsoType { get; set; }
 
+        /// <summary>
+        /// Gets or sets the number of the DVD title to play, counted from 1, or <c>null</c> for the main title.
+        /// </summary>
+        public int? DvdTitleNumber { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of the program chain to play by itself, counted from 1, or <c>null</c> for those with
+        /// the DVD title's chapters.
+        /// </summary>
+        public int? DvdProgramChainNumber { get; set; }
+
+        /// <summary>
+        /// Gets or sets the number of the Blu-ray playlist to play, or <c>null</c> for the main title.
+        /// </summary>
+        public int? BlurayPlaylistNumber { get; set; }
+
+        /// <summary>
+        /// Gets a value indicating whether this is one of a disc's other titles, which its menu started.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsOtherDiscTitle => DvdTitleNumber.HasValue || BlurayPlaylistNumber.HasValue;
+
         public Video3DFormat? Video3DFormat { get; set; }
 
         public IReadOnlyList<MediaStream> MediaStreams { get; set; }
