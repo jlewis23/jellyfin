@@ -71,6 +71,23 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
         }
 
         [Theory]
+        [InlineData(@"BDMV\META")]
+        [InlineData(@"BDMV\")] // Without a name, it has the path of the folder around it
+        [InlineData(@"BDMV\A", @"BDMV\B", @"BDMV\C", @"BDMV\D", @"BDMV\E", @"BDMV\F", @"BDMV\G", @"BDMV\H")]
+        public void GetDiscInfo_FolderContainsItself_ReadsPlaylist(params string[] folders)
+        {
+            var image = UdfImageBuilder.Build(
+            [
+                .. folders.Select(f => (f, (byte[]?)null)),
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist(("00010", 600))),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video))),
+                (@"BDMV\STREAM\00010.m2ts", CreateClip(1))
+            ]);
+
+            Assert.Equal("00001.MPLS", GetDiscInfo(image).PlaylistName);
+        }
+
+        [Theory]
         [InlineData("tr-TR")] // Has a capital i of its own
         [InlineData("en-US")]
         public void GetDiscInfo_AnyLanguage_ReadsPlaylist(string culture)

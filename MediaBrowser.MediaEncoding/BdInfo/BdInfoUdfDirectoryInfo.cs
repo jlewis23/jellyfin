@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using BDInfo.IO;
 using DiscUtils.Udf;
 
@@ -12,9 +13,19 @@ namespace MediaBrowser.MediaEncoding.BdInfo;
 /// </summary>
 public class BdInfoUdfDirectoryInfo : IDirectoryInfo
 {
+    // Folders of Blu-ray discs are up to eight levels deep. Those of a damaged image can contain themselves.
+    private const int MaxDepth = 8;
+
+    // More than the folders of any Blu-ray disc. If several contain themselves, there are many times more on each level.
+    private const int MaxFolders = 1000;
+
     private readonly UdfReader _reader;
     private readonly string _imagePath;
     private readonly string _innerPath;
+    private readonly int _depth;
+
+    // How many more folders to look at, for all folders of the image together.
+    private readonly StrongBox<int> _remainingFolders;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BdInfoUdfDirectoryInfo" /> class.
@@ -23,10 +34,17 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
     /// <param name="imagePath">The path of the disc image on disk.</param>
     /// <param name="innerPath">The folder's path inside the image; empty for the root.</param>
     public BdInfoUdfDirectoryInfo(UdfReader reader, string imagePath, string innerPath)
+        : this(reader, imagePath, innerPath, 0, new StrongBox<int>(MaxFolders))
+    {
+    }
+
+    private BdInfoUdfDirectoryInfo(UdfReader reader, string imagePath, string innerPath, int depth, StrongBox<int> remainingFolders)
     {
         _reader = reader;
         _imagePath = imagePath;
         _innerPath = innerPath.Trim('\\', '/');
+        _depth = depth;
+        _remainingFolders = remainingFolders;
     }
 
     /// <summary>
@@ -52,7 +70,7 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
                 return null;
             }
 
-            return new BdInfoUdfDirectoryInfo(_reader, _imagePath, _innerPath[..^Name.Length]);
+            return new BdInfoUdfDirectoryInfo(_reader, _imagePath, _innerPath[..^Name.Length], Math.Max(_depth - 1, 0), _remainingFolders);
         }
     }
 
@@ -61,10 +79,19 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
     /// <inheritdoc />
     public IDirectoryInfo[] GetDirectories()
     {
-        return _reader.GetDirectories(_innerPath)
+        // The path doesn't tell the depth, since a folder of a damaged image can also be without a name.
+        if (_depth >= MaxDepth || _remainingFolders.Value == 0)
+        {
+            return [];
+        }
+
+        var folders = _reader.GetDirectories(_innerPath)
             .Where(d => !IsHidden(d))
-            .Select(d => new BdInfoUdfDirectoryInfo(_reader, _imagePath, d))
+            .Take(_remainingFolders.Value)
+            .Select(d => new BdInfoUdfDirectoryInfo(_reader, _imagePath, d, _depth + 1, _remainingFolders))
             .ToArray();
+        _remainingFolders.Value -= folders.Length;
+        return folders;
     }
 
     /// <inheritdoc />
