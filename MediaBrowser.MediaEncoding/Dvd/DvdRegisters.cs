@@ -178,7 +178,8 @@ internal sealed class DvdRegisters
                     : Compare(command, Register(command.Bits(39, 8)), RegisterOrData(command, command.Bits(55, 1), 31));
                 if (condition)
                 {
-                    Set(command, command.Bits(51, 4), command.Bits(35, 4), RegisterOrData(command, command.Bits(60, 1), 47));
+                    // Unlike in the other kinds, the register to copy comes before the one to compare.
+                    Set(command, command.Bits(51, 4), command.Bits(43, 4), command.Bits(60, 1) == 1 ? command.Bits(47, 16) : Register(command.Bits(47, 8)));
                 }
 
                 // Kind 6 links whether or not the condition held.
@@ -292,7 +293,7 @@ internal sealed class DvdRegisters
         }
     }
 
-    private static DvdLink? Link(DvdCommand command)
+    private DvdLink? Link(DvdCommand command)
     {
         var button = command.Bits(15, 6);
         return command.Bits(51, 4) switch
@@ -306,12 +307,17 @@ internal sealed class DvdRegisters
         };
     }
 
-    private static DvdLink? LinkSub(DvdCommand command)
+    private DvdLink? LinkSub(DvdCommand command)
     {
         var kind = command.Bits(4, 5);
-        return kind <= (int)DvdLinkKind.Resume
-            ? new DvdLink((DvdLinkKind)kind, Button: command.Bits(15, 6))
-            : null;
+        var button = command.Bits(15, 6);
+        if (kind == (int)DvdLinkKind.None && button != 0)
+        {
+            // This only chooses a button.
+            Button = button;
+        }
+
+        return kind is > (int)DvdLinkKind.None and <= (int)DvdLinkKind.Resume ? new DvdLink((DvdLinkKind)kind, Button: button) : null;
     }
 
     private static DvdLink? Jump(DvdCommand command)

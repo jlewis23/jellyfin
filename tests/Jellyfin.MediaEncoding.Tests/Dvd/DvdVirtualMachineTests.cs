@@ -108,6 +108,15 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Fact]
+        public void Start_CommandOnlyChoosesButton_GoesOnToMenu()
+        {
+            var player = Player(Commands(JumpRootMenu), [Chain([_still], Commands(0x2001000000000800))], Chain([_video])); // LinkNoLink, button 2
+
+            Assert.Equal(_still, player.Start().Cell);
+            Assert.Equal(2, player.Button);
+        }
+
+        [Fact]
         public void Start_ProgramChainWithoutCellsLeadsToItself_Stops()
         {
             var player = Player(Commands(JumpRootMenu), [Chain([], next: 1)], Chain([_video]));
@@ -333,6 +342,18 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Theory]
+        [InlineData(0xA1A2030100070000)] // if (g1 == 7) { g2 = g3 }
+        [InlineData(0xC1A2030100070000)] // The same, and links in any case
+        public void Registers_CompareThenCopy_CopiesOtherRegister(ulong command)
+        {
+            var registers = new DvdRegisters(new DiscPlayerSettings());
+
+            registers.Run(Commands(SetRegister(1, 7), SetRegister(3, 99), command));
+
+            Assert.Equal(99, registers.GetGeneral(2));
+        }
+
+        [Theory]
         [InlineData(0, ('d' << 8) | 'e')] // Menu language
         [InlineData(12, ('C' << 8) | 'H')] // Country
         [InlineData(16, ('f' << 8) | 'r')] // Language of the sound
@@ -366,6 +387,7 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         [InlineData(0x71A081040007000F, "if (SPRM1 == 15) g4 = 7")]
         [InlineData(0x4600000000000000, "SetHL_BTNN g0")]
         [InlineData(0x200100000000000D, "LinkTailPGC")]
+        [InlineData(0xA1A203010007000D, "if (g1 == 7) { g2 = g3, LinkTailPGC }")]
         public void Command_ToString_ReadsLikeOtherTools(ulong command, string text)
             => Assert.StartsWith(text + " [", new DvdCommand(command).ToString(), StringComparison.Ordinal);
     }

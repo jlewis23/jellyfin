@@ -83,7 +83,7 @@ internal readonly record struct DvdCommand(ulong Value)
             case 6:
                 AppendIf5(text);
                 text.Append("{ ");
-                AppendSet(text, Bits(51, 4), RegisterOrData(Bits(60, 1) == 1, 47));
+                AppendSet(text, Bits(51, 4), Bits(60, 1) == 1 ? RegisterOrData(true, 47) : Register(Bits(47, 8)));
                 text.Append(Bits(63, 3) == 5 ? ", " : " } ");
                 AppendLinkSub(text);
                 if (Bits(63, 3) == 5)

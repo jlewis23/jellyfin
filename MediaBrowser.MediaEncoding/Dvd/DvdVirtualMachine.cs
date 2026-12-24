@@ -264,8 +264,6 @@ internal sealed class DvdVirtualMachine
 
         switch (link.Kind)
         {
-            case DvdLinkKind.None:
-                return null;
             case DvdLinkKind.TopCell:
                 return PlayCell();
             case DvdLinkKind.NextCell:
