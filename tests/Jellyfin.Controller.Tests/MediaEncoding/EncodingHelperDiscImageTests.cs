@@ -22,8 +22,15 @@ namespace Jellyfin.Controller.Tests.MediaEncoding
         [InlineData(TranscodingJobType.Progressive, 28, "0", "5", "5")]
         public void GetAudioFilterParam_DiscImage_FillsUpWithSilence(TranscodingJobType type, double start, string first, string length, string end)
             => Assert.Equal(
-                $" -af \"asetpts=PTS-{first}/TB,aresample=async=1:first_pts=0,apad=whole_dur={length},asetpts='if(isnan(PTS),N/SR/TB,PTS)+{first}/TB',atrim=end={end}\"",
+                $" -af \"asetpts=PTS-{first}/TB,aresample=async=1,apad=whole_dur={length},asetpts='if(isnan(PTS),N/SR/TB,PTS)+{first}/TB',atrim=end={end}\"",
                 GetAudioFilterParam("-f concat", type, start));
+
+        [Fact]
+        public void GetAudioFilterParam_SoundStartsLater_FillsUpFromTheStart()
+        {
+            Assert.Contains("PTS-20/TB,aresample=async=1:first_pts=0,", GetAudioFilterParam("-f concat", TranscodingJobType.Hls, 20, 20), StringComparison.Ordinal);
+            Assert.DoesNotContain("first_pts", GetAudioFilterParam("-f concat", TranscodingJobType.Hls, 10, 20), StringComparison.Ordinal);
+        }
 
         [Fact]
         public void GetAudioFilterParam_OtherFile_AddsNothing()
@@ -56,9 +63,10 @@ namespace Jellyfin.Controller.Tests.MediaEncoding
                 Mock.Of<IConfigurationManager>(),
                 Mock.Of<IPathManager>());
 
-        private static string GetAudioFilterParam(string discImageInputOptions, TranscodingJobType type, double start)
+        private static string GetAudioFilterParam(string discImageInputOptions, TranscodingJobType type, double start, double silentPosition = -1)
         {
             var mediaEncoder = new Mock<IMediaEncoder>();
+            mediaEncoder.Setup(e => e.StartsWithSilence(It.IsAny<MediaSourceInfo>(), It.IsAny<MediaStream>(), TimeSpan.FromSeconds(silentPosition))).Returns(true);
             mediaEncoder.Setup(e => e.GetDiscImageInputOptions(It.IsAny<MediaSourceInfo>())).Returns(discImageInputOptions);
             var helper = CreateHelper(mediaEncoder.Object);
             var state = new EncodingJobInfo(type)

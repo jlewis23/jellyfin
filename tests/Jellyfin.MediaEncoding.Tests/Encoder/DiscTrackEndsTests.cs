@@ -61,6 +61,45 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Theory]
+        [InlineData(0, 0x80, true)]
+        [InlineData(0, 0x81, false)] // Isn't in the first part
+        [InlineData(0, 0x99, false)]
+        [InlineData(20, 0x81, true)]
+        [InlineData(29, 0x81, true)]
+        [InlineData(12, 0x80, true)]
+        [InlineData(15, 0x81, false)] // Only starts with the next part
+        [InlineData(25, 0x80, false)] // Has ended
+        public void IsPlaying_Dvd_LooksAtPosition(double position, int track, bool expected)
+        {
+            var first = CreateDvdClip(20, 5000, (0x80, 20));
+            var second = CreateDvdClip(10, 0, (0x80, 3), (0x81, 10));
+
+            Assert.Equal(expected, DiscTrackEnds.IsPlaying(new MemoryStream([.. first, .. second]), CreateTitle((first.Length, 20), (second.Length, 10)), track, TimeSpan.FromSeconds(position)));
+        }
+
+        [Fact]
+        public void IsPlaying_Bluray_FollowsPartsOfClip()
+        {
+            var clip = CreateBlurayClip(64, (0x1100, 32));
+            var half = clip.Length / 6144 / 2 * 6144;
+            var image = new MemoryStream([.. clip[half..], .. clip[..half]]);
+            BlurayImageClip[] clips = [new BlurayImageClip([(clip.Length - half, clip.Length), (0, clip.Length - half)], TimeSpan.FromSeconds(64), null, null)];
+
+            Assert.True(DiscTrackEnds.IsPlaying(image, clips, 0x1100, TimeSpan.Zero));
+            Assert.True(DiscTrackEnds.IsPlaying(image, clips, 0x1100, TimeSpan.FromSeconds(10)));
+            Assert.False(DiscTrackEnds.IsPlaying(image, clips, 0x1100, TimeSpan.FromSeconds(50)));
+        }
+
+        [Fact]
+        public void IsPlaying_PartOfBlurayClip_GoesByItsTracks()
+        {
+            BlurayImageClip[] clips = [new BlurayImageClip([(0, 0)], TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), null) { StreamPids = [0x1011, 0x1100] }];
+
+            Assert.True(DiscTrackEnds.IsPlaying(Stream.Null, clips, 0x1100, TimeSpan.Zero));
+            Assert.False(DiscTrackEnds.IsPlaying(Stream.Null, clips, 0x1101, TimeSpan.Zero));
+        }
+
+        [Theory]
         [InlineData(1, true)]
         [InlineData(5, false)]
         public void Find_LastPartHasNoSound_GoesByItsLength(int seconds, bool expected)

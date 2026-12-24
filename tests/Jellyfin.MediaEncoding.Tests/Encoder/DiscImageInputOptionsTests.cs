@@ -159,6 +159,8 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
             source.MediaStreams = [new MediaStream { Type = MediaStreamType.Subtitle, IsExternal = true, Path = _imagePath + ".srt" }, .. tracks];
 
             Assert.Equal(expected, _encoder.NeedsSilence(source, tracks[track]));
+            Assert.Equal(track == 3, _encoder.StartsWithSilence(source, tracks[track], TimeSpan.Zero));
+            Assert.False(_encoder.StartsWithSilence(source, tracks[track], TimeSpan.FromSeconds(10)));
         }
 
         [Fact]

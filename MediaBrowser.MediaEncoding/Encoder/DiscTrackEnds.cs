@@ -10,12 +10,16 @@ using MediaBrowser.Model.MediaInfo;
 namespace MediaBrowser.MediaEncoding.Encoder;
 
 /// <summary>
-/// Finds the tracks of a disc image's title that last until its end.
+/// Finds out where the tracks of a disc image's title have sound or a picture, and where they don't.
 /// </summary>
 internal static class DiscTrackEnds
 {
     // Holds two seconds of video, even at a Blu-ray's highest bit rate.
     private const int ReadSize = 12 * 1024 * 1024;
+
+    // A few hundred kilobytes, in whole units of both kinds of disc.
+    private const int BlockSize = 6144;
+    private const int ChunkSize = 64 * BlockSize;
 
     // Start codes of packets with neither MPEG video nor MPEG audio.
     private const int PrivateStream = 0x1BD;
@@ -27,6 +31,10 @@ internal static class DiscTrackEnds
 
     // Neighboring packets of different tracks are close together, unless the timestamps start over.
     private const long MaxDifference = 10 * TimestampRate;
+
+    // Tracks that start together can have their first packets this far apart.
+    private const long MaxDelay = TimestampRate / 2;
+    private const long MaxWait = 3 * TimestampRate;
 
     // Titles often end with a moment of black without sound, which players get past.
     private static readonly TimeSpan _maxGap = TimeSpan.FromSeconds(2);
@@ -57,6 +65,122 @@ internal static class DiscTrackEnds
     /// <returns>The packet ids of the tracks.</returns>
     public static IReadOnlySet<int> Find(Stream image, IReadOnlyList<BlurayImageClip> clips)
         => Find(image, clips.Select(c => (c.Duration, c.Ranges)).ToList(), _bluray);
+
+    /// <summary>
+    /// Checks whether a track of a DVD title plays right from a position on.
+    /// </summary>
+    /// <param name="image">The disc image.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="track">The stream id of the track.</param>
+    /// <param name="position">The position in the title.</param>
+    /// <returns><c>false</c> if it starts later, or not at all.</returns>
+    public static bool IsPlaying(Stream image, DvdTitleInfo title, int track, TimeSpan position)
+    {
+        var part = FindPart(title.Parts, p => p.Duration, ref position);
+        return IsPlaying(image, [(part.Range.Start, part.Range.End)], position / part.Duration, _dvd, track);
+    }
+
+    /// <summary>
+    /// Checks whether a track of a Blu-ray playlist plays right from a position on.
+    /// </summary>
+    /// <param name="image">The disc image.</param>
+    /// <param name="clips">The playlist's clips.</param>
+    /// <param name="track">The packet id of the track.</param>
+    /// <param name="position">The position in the playlist.</param>
+    /// <returns><c>false</c> if it starts later, or not at all.</returns>
+    public static bool IsPlaying(Stream image, IReadOnlyList<BlurayImageClip> clips, int track, TimeSpan position)
+    {
+        // Nothing says how much of a clip lies before the part that plays, or after it.
+        var clip = FindPart(clips, c => c.Duration, ref position);
+        return clip.InPoint is null && clip.OutPoint is null
+            ? IsPlaying(image, clip.Ranges, position / clip.Duration, _bluray, track)
+            : clip.StreamPids.Contains(track);
+    }
+
+    private static T FindPart<T>(IReadOnlyList<T> parts, Func<T, TimeSpan> getDuration, ref TimeSpan position)
+    {
+        foreach (var part in parts.SkipLast(1))
+        {
+            if (position < getDuration(part))
+            {
+                return part;
+            }
+
+            position -= getDuration(part);
+        }
+
+        return parts[^1];
+    }
+
+    private static bool IsPlaying(Stream image, IReadOnlyList<(long Start, long End)> ranges, double fraction, Format format, int track)
+    {
+        var size = ranges.Sum(r => r.End - r.Start);
+        var offset = (long)(size / BlockSize * Math.Clamp(fraction, 0, 1)) * BlockSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+        try
+        {
+            long? first = null;
+            for (var end = Math.Min(offset + ReadSize, size); offset < end; offset += ChunkSize)
+            {
+                var length = Read(image, ranges, offset, buffer.AsSpan(0, ChunkSize));
+                for (var i = 0; i + format.UnitSize <= length; i += format.UnitSize)
+                {
+                    if (format.Read(buffer.AsSpan(i, format.UnitSize)) is not var (id, time))
+                    {
+                        continue;
+                    }
+
+                    var elapsed = GetDifference(time, first ?? time);
+                    if (first is null || elapsed < 0 || elapsed > MaxDifference)
+                    {
+                        first = time;
+                        elapsed = 0;
+                    }
+
+                    if (id == track)
+                    {
+                        return elapsed <= MaxDelay;
+                    }
+
+                    if (elapsed > MaxWait)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static int Read(Stream image, IReadOnlyList<(long Start, long End)> ranges, long offset, Span<byte> buffer)
+    {
+        var length = 0;
+        foreach (var (start, end) in ranges)
+        {
+            if (offset >= end - start)
+            {
+                offset -= end - start;
+                continue;
+            }
+
+            var size = (int)Math.Min(end - start - offset, buffer.Length - length);
+            image.Position = start + offset;
+            image.ReadExactly(buffer.Slice(length, size));
+            length += size;
+            offset = 0;
+            if (length == buffer.Length)
+            {
+                break;
+            }
+        }
+
+        return length;
+    }
 
     // Timestamps can run over.
     private static long GetDifference(long time, long previous) => (time - previous) << (64 - TimestampBits) >> (64 - TimestampBits);

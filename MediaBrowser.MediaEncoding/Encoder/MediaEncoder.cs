@@ -1415,19 +1415,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         /// <inheritdoc />
         public bool NeedsSilence(MediaSourceInfo mediaSource, MediaStream audioStream)
         {
-            var title = GetDvdImageTitle(mediaSource);
-            var playlist = GetBlurayImagePlaylist(mediaSource);
-            if (audioStream.IsExternal || (title is null && !(playlist?.ImageClips?.Count > 0)))
-            {
-                return false;
-            }
-
-            // Files next to the image can add tracks of their own, which come before the disc's. A DVD title's video comes
-            // before its tracks.
-            var index = EncodingHelper.FindIndex(mediaSource.MediaStreams, audioStream);
-            var track = title is null
-                ? playlist.StreamPids.ElementAtOrDefault(index)
-                : DvdConcatScript.GetTracks(title, _ffmpegVersion).ElementAtOrDefault(index - 1)?.StreamId ?? 0;
+            var (title, playlist, track) = GetDiscTrack(mediaSource, audioStream);
             if (track == 0)
             {
                 return false;
@@ -1454,6 +1442,48 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 _logger.LogWarning(ex, "Could not read the end of disc image {Path}", mediaSource.Path);
                 return false;
             }
+        }
+
+        /// <inheritdoc />
+        public bool StartsWithSilence(MediaSourceInfo mediaSource, MediaStream audioStream, TimeSpan position)
+        {
+            var (title, playlist, track) = GetDiscTrack(mediaSource, audioStream);
+            if (track == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                using var image = OpenDiscImage(mediaSource.Path);
+                return !(title is null
+                    ? DiscTrackEnds.IsPlaying(image, playlist.ImageClips, track, position)
+                    : DiscTrackEnds.IsPlaying(image, title, track, position));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not read the sound of disc image {Path}", mediaSource.Path);
+                return false;
+            }
+        }
+
+        // Finds the number that a disc image has for a track, or 0 if it isn't one of its tracks.
+        private (DvdTitleInfo Title, BlurayDiscInfo Playlist, int Track) GetDiscTrack(MediaSourceInfo mediaSource, MediaStream audioStream)
+        {
+            var title = GetDvdImageTitle(mediaSource);
+            var playlist = GetBlurayImagePlaylist(mediaSource);
+            if (audioStream is null || audioStream.IsExternal || (title is null && !(playlist?.ImageClips?.Count > 0)))
+            {
+                return default;
+            }
+
+            // Files next to the image can add tracks of their own, which come before the disc's. A DVD title's video comes
+            // before its tracks.
+            var index = EncodingHelper.FindIndex(mediaSource.MediaStreams, audioStream);
+            var track = title is null
+                ? playlist.StreamPids.ElementAtOrDefault(index)
+                : DvdConcatScript.GetTracks(title, _ffmpegVersion).ElementAtOrDefault(index - 1)?.StreamId ?? 0;
+            return (title, playlist, track);
         }
 
         private static FileStream OpenDiscImage(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
