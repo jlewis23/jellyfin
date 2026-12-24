@@ -254,6 +254,16 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         }
 
         [Fact]
+        public void CallMenu_MenuOnlyLeadsToTitle_GoesOnToIt()
+        {
+            // The disc went through the same black picture on its way to the title before.
+            var player = Player(Commands(JumpRootMenu), [Chain([_video], post: Commands(JumpTitle1))], Chain([_video]));
+            Assert.Equal(DvdDomain.Title, player.Start().Domain);
+
+            Assert.Equal(DvdDomain.Title, player.CallMenu(1, 1, TimeSpan.Zero).Domain);
+        }
+
+        [Fact]
         public void CallMenu_NoMenus_KeepsPlaying()
         {
             var player = Player(Commands(JumpTitle1), [], Chain([_video]));

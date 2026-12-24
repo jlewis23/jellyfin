@@ -95,11 +95,11 @@ internal sealed class DvdVirtualMachine
     {
         if (_disc.FirstPlay is not null)
         {
-            return Run(new DvdLink(DvdLinkKind.JumpFirstPlay));
+            return Run(() => new DvdLink(DvdLinkKind.JumpFirstPlay));
         }
 
         // Without a first-play program chain, players start at the first title.
-        return Run(new DvdLink(DvdLinkKind.JumpTitle, 1));
+        return Run(() => new DvdLink(DvdLinkKind.JumpTitle, 1));
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ internal sealed class DvdVirtualMachine
             _lastMenu = new MenuPoint(Current, _titleSetNumber, _program, new DvdRegisters(_registers));
         }
 
-        return _registers.Run([command]) is { } link ? Run(link) : Current;
+        return _registers.Run([command]) is { } link ? Run(() => link) : Current;
     }
 
     /// <summary>
@@ -146,7 +146,7 @@ internal sealed class DvdVirtualMachine
 
         _cell = _programChain.Cells.Count;
         UpdateProgram();
-        return Run(PlayCellEnd());
+        return Run(PlayCellEnd);
     }
 
     /// <summary>
@@ -177,7 +177,7 @@ internal sealed class DvdVirtualMachine
             _domain = menuDomain;
             if (SetMenu(type))
             {
-                var stop = Run(PlayProgramChain(1));
+                var stop = Run(() => PlayProgramChain(1));
                 return stop.IsMenu ? stop : ReturnToLastMenu() ?? stop;
             }
         }
@@ -205,10 +205,11 @@ internal sealed class DvdVirtualMachine
         return Current;
     }
 
-    private DvdStop Run(DvdLink? link)
+    private DvdStop Run(Func<DvdLink?> start)
     {
         _skipped.Clear();
         _resumePosition = null;
+        var link = start();
         for (var jumps = 0; link.HasValue; jumps++)
         {
             if (jumps == MaxJumps)
