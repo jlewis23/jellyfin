@@ -78,6 +78,9 @@ internal sealed unsafe class MenuHost : IDisposable
 
     private nint _bd;
     private (int Width, int Height) _sentSize;
+
+    // Whether the app has yet to hear about the size, which also clears its picture.
+    private bool _isSizeDue;
     private Area _drawnArea;
     private Area _changedArea;
     private TimeSpan _lastOverlayTime;
@@ -257,7 +260,7 @@ internal sealed unsafe class MenuHost : IDisposable
             case "refresh":
                 lock (_overlayLock)
                 {
-                    _sentSize = default;
+                    _isSizeDue = true;
                     _changedArea = new Area(0, 0, int.MaxValue, int.MaxValue);
                 }
 
@@ -523,8 +526,9 @@ internal sealed unsafe class MenuHost : IDisposable
                 return;
             }
 
-            if (_sentSize != (width, height))
+            if (_isSizeDue || _sentSize != (width, height))
             {
+                _isSizeDue = false;
                 _sentSize = (width, height);
                 area = new Area(0, 0, width, height);
                 size = new byte[4];
