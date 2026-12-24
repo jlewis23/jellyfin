@@ -1,10 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.SyncPlay.Requests;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -75,5 +82,37 @@ public class GroupTests
         var result = group.HasAccessToPlayQueue(user);
 
         Assert.False(result);
+    }
+
+    [Theory]
+    [InlineData(VideoType.Iso, "main", 5)]
+    [InlineData(VideoType.Iso, "version", 5)]
+    // A disc's menu plays its bonus videos as part of the item. The others in the group get the item itself.
+    [InlineData(VideoType.Iso, "bonus", 0)]
+    [InlineData(VideoType.VideoFile, "bonus", 5)]
+    public void CreateGroup_DuringPlayback_GoesOnWithItem(VideoType videoType, string mediaSource, int expectedMinutes)
+    {
+        var item = new Movie { Id = Guid.NewGuid(), VideoType = videoType };
+        var version = new Movie { Id = Guid.NewGuid(), VideoType = videoType };
+        MockLibraryManager.Setup(m => m.GetItemById(version.Id)).Returns(version);
+        var session = new SessionInfo(MockSessionManager.Object, NullLogger.Instance)
+        {
+            Id = "session",
+            FullNowPlayingItem = item,
+            NowPlayingQueue = [new QueueItem { Id = item.Id, PlaylistItemId = "0" }]
+        };
+        var mediaSourceId = mediaSource switch
+        {
+            "main" => item.Id,
+            "version" => version.Id,
+            _ => Guid.NewGuid()
+        };
+        session.PlayState.MediaSourceId = mediaSourceId.ToString("N", CultureInfo.InvariantCulture);
+        session.PlayState.PositionTicks = TimeSpan.FromMinutes(5).Ticks;
+
+        var group = new Emby.Server.Implementations.SyncPlay.Group(MockLoggerFactory.Object, MockUserManager.Object, MockSessionManager.Object, MockLibraryManager.Object);
+        group.CreateGroup(session, new NewGroupRequest("group"), CancellationToken.None);
+
+        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes).Ticks, group.PositionTicks);
     }
 }
