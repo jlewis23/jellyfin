@@ -25,6 +25,7 @@ internal sealed class BlurayMenuSession : IDisposable
 
     // The menu waits until the app has a picture before it sends the next, so this many mean that something is wrong.
     private const int MaxWaitingUpdates = 100;
+    private const long MaxWaitingBytes = 64 * 1024 * 1024;
 
     // Proxies close connections that stay silent.
     private static readonly TimeSpan _keepAliveInterval = TimeSpan.FromSeconds(15);
@@ -44,6 +45,7 @@ internal sealed class BlurayMenuSession : IDisposable
     private int _version;
     private int? _leftVersion;
     private bool _isTitle;
+    private long _waitingBytes;
     private volatile bool _isDisposed;
 
     /// <summary>
@@ -260,7 +262,13 @@ internal sealed class BlurayMenuSession : IDisposable
     {
         lock (_lock)
         {
-            if (_updates is { } updates && (updates.Reader.Count > MaxWaitingUpdates || !updates.Writer.TryWrite(message)))
+            if (_updates is not { } updates)
+            {
+                return;
+            }
+
+            _waitingBytes += message.Length;
+            if (updates.Reader.Count > MaxWaitingUpdates || _waitingBytes > MaxWaitingBytes || !updates.Writer.TryWrite(message))
             {
                 updates.Writer.TryComplete();
             }
@@ -287,6 +295,7 @@ internal sealed class BlurayMenuSession : IDisposable
             _updates?.Writer.TryComplete();
             _updates = updates;
             _idleSince = null;
+            _waitingBytes = _shown?.Length ?? 0;
             if (_shown is not null)
             {
                 updates.Writer.TryWrite(_shown);
@@ -315,6 +324,11 @@ internal sealed class BlurayMenuSession : IDisposable
                 {
                     while (updates.Reader.TryRead(out var update))
                     {
+                        lock (_lock)
+                        {
+                            _waitingBytes -= _updates == updates ? update.Length : 0;
+                        }
+
                         hasPicture |= update[0] == (byte)'O';
                         await output.WriteAsync(update, cancellationToken).ConfigureAwait(false);
                     }

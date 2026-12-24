@@ -143,6 +143,27 @@ public class BlurayMenuSessionTests
     }
 
     [Fact]
+    public async Task Publish_AppTakesNothing_EndsConnectionBeforeMemoryDoes()
+    {
+        var updates = new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1));
+        var session = CreateSession(Guid.NewGuid());
+        var connection = session.StreamUpdates(updates.Writer.AsStream(), TestContext.Current.CancellationToken);
+        var message = new byte[30 * 1024 * 1024];
+        for (var i = 0; i < 5; i++)
+        {
+            session.Publish(message);
+        }
+
+        // It still gets what fits.
+        using var received = new MemoryStream();
+        var receiving = updates.Reader.CopyToAsync(received, TestContext.Current.CancellationToken);
+        await connection.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await updates.Writer.CompleteAsync();
+        await receiving;
+        Assert.Equal(2 * message.Length, received.Length);
+    }
+
+    [Fact]
     public async Task IsAbandoned_AppIsGone_AllowsLongerDuringTitles()
     {
         var session = CreateSession(Guid.NewGuid());

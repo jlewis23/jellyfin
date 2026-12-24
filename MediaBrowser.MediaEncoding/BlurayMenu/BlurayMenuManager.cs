@@ -49,6 +49,8 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     private const string LibraryName = "libbluray-4.dll";
     private const int MaxSessions = 4;
     private const int MaxMessageSize = 64 * 1024 * 1024;
+
+    private const int MaxErrorLength = 4096;
     private const int SubtitlesOff = 0xFFFF;
 
     // Menus take up to half of this. The disc's program mustn't use up the server's memory.
@@ -535,10 +537,13 @@ public sealed partial class BlurayMenuManager : IBlurayMenuManager, IDisposable
     {
         try
         {
+            // The disc's program can write here as well. Its lines may never end.
+            var buffer = new char[MaxErrorLength];
             using var reader = new StreamReader(session.Process.Errors);
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            int length;
+            while ((length = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
             {
-                if (!string.IsNullOrWhiteSpace(line))
+                foreach (var line in new string(buffer, 0, length).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                 {
                     _logger.LogDebug("Menu {Session}: {Message}", session.Id, line);
                 }
