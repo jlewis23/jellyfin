@@ -1557,7 +1557,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
             if (mediaSource is null
                 || mediaSource.IsoType != IsoType.Dvd
                 || mediaSource.Protocol != MediaProtocol.File
-                || string.IsNullOrEmpty(mediaSource.Path))
+                || string.IsNullOrEmpty(mediaSource.Path)
+                || !DvdConcatScript.CanName(mediaSource.Path))
             {
                 return null;
             }

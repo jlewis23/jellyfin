@@ -89,6 +89,8 @@ namespace Jellyfin.MediaEncoding.Tests.Dvd
         [InlineData("/a|b.iso", "4.4", false)]
         [InlineData("/a|b.iso", "5.0", true)]
         [InlineData("/a|b.iso", null, true)]
+        [InlineData("/a\nb.iso", null, false)]
+        [InlineData("/a\rb.iso", "8.0", false)]
         public void CanJoinParts_PathHasSeparator_NeedsNewerFfmpeg(string path, string? version, bool expected)
             => Assert.Equal(expected, DvdConcatScript.CanJoinParts(path, version is null ? null : Version.Parse(version)));
 

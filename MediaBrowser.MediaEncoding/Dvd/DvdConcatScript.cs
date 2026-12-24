@@ -124,13 +124,22 @@ internal static class DvdConcatScript
     }
 
     /// <summary>
+    /// Checks whether a script can name a disc image.
+    /// </summary>
+    /// <param name="path">The path of the image.</param>
+    /// <returns><c>false</c> if the path has line breaks. ffmpeg would take what follows them for lines of the script.</returns>
+    public static bool CanName(string path)
+        => !path.AsSpan().ContainsAny('\r', '\n');
+
+    /// <summary>
     /// Checks whether ffmpeg can read more than one part of a disc image as if they were one file.
     /// </summary>
     /// <param name="path">The path of the image.</param>
     /// <param name="ffmpegVersion">The version of ffmpeg, or <c>null</c> if it is unknown.</param>
-    /// <returns><c>false</c> if ffmpeg is too old for what is in the path.</returns>
+    /// <returns><c>false</c> if a script can't name the image, or if ffmpeg is too old for what is in the path.</returns>
     public static bool CanJoinParts(string path, Version? ffmpegVersion)
-        => !path.Contains('|', StringComparison.Ordinal) || ffmpegVersion is null || ffmpegVersion >= _minListVersion;
+        => CanName(path)
+            && (!path.Contains('|', StringComparison.Ordinal) || ffmpegVersion is null || ffmpegVersion >= _minListVersion);
 
     /// <summary>
     /// Quotes text for a script, or for a list of files.
