@@ -32,12 +32,6 @@ internal static class BlurayImageClipReader
     /// <returns>The clips in playing order, or none if they can't be played by themselves.</returns>
     public static IReadOnlyList<BlurayImageClip> Read(UdfReader reader, PositionTrackingStream image, TSPlaylistFile playlist)
     {
-        // Encrypted clips need libbluray.
-        if (reader.DirectoryExists("AACS"))
-        {
-            return [];
-        }
-
         var clips = new List<BlurayImageClip>();
         var ranges = new Dictionary<string, IReadOnlyList<(long Start, long End)>>(StringComparer.OrdinalIgnoreCase);
         foreach (var clip in playlist.StreamClips.Where(c => c.AngleIndex == 0))
@@ -50,7 +44,7 @@ internal static class BlurayImageClipReader
                     file => GetRanges(file, image));
                 if (clipRanges is null)
                 {
-                    // libbluray can still play it.
+                    // libbluray may still play it, for example if it is encrypted.
                     return [];
                 }
 

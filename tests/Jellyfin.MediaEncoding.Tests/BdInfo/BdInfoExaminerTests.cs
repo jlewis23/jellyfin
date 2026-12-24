@@ -88,6 +88,19 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             Assert.Equal("00001.MPLS", GetDiscInfo(image).PlaylistName);
         }
 
+        [Fact]
+        public void GetDiscInfo_ImageOnceEncrypted_FindsClip()
+        {
+            // Programs that remove the encryption can leave its files.
+            var image = UdfImageBuilder.Build(
+                (@"AACS\Unit_Key_RO.inf", new byte[100]),
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist(("00010", 600))),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video))),
+                (@"BDMV\STREAM\00010.m2ts", CreateClip(1)));
+
+            Assert.Single(GetDiscInfo(image).ImageClips);
+        }
+
         [Theory]
         [InlineData("tr-TR")] // Has a capital i of its own
         [InlineData("en-US")]
