@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using DiscUtils.Udf;
 
@@ -26,9 +27,10 @@ public class BdInfoUdfFileInfo : BDInfo.IO.IFileInfo
     }
 
     /// <summary>
-    /// Gets the name.
+    /// Gets the name. BDInfo compares names in capitals, but makes them so by the rules of the current language, which
+    /// can be others than those for file names.
     /// </summary>
-    public string Name => Path.GetFileName(_innerPath);
+    public string Name => GetName(_innerPath).ToUpperInvariant();
 
     /// <summary>
     /// Gets the full name: the image path followed by the path inside the image.
@@ -50,6 +52,13 @@ public class BdInfoUdfFileInfo : BDInfo.IO.IFileInfo
     /// Gets a value indicating whether this is a directory. Always <c>false</c>.
     /// </summary>
     public bool IsDir => false;
+
+    /// <summary>
+    /// Gets the last part of a path inside an image. Its separators are backslashes on every operating system.
+    /// </summary>
+    /// <param name="innerPath">The path inside the image.</param>
+    /// <returns>The name of the file or folder.</returns>
+    internal static string GetName(string innerPath) => innerPath[(innerPath.LastIndexOf('\\', StringComparison.Ordinal) + 1)..];
 
     /// <summary>
     /// Opens the file inside the image for reading.

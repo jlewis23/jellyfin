@@ -30,11 +30,9 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
     }
 
     /// <summary>
-    /// Gets the name. For the root this is the image's file name without its extension.
+    /// Gets the name. For the root this is the image's file name.
     /// </summary>
-    public string Name => _innerPath.Length == 0
-        ? Path.GetFileNameWithoutExtension(_imagePath)
-        : Path.GetFileName(_innerPath);
+    public string Name => _innerPath.Length == 0 ? Path.GetFileName(_imagePath) : BdInfoUdfFileInfo.GetName(_innerPath);
 
     /// <summary>
     /// Gets the full name: the image path followed by the path inside the image.
@@ -54,11 +52,11 @@ public class BdInfoUdfDirectoryInfo : IDirectoryInfo
                 return null;
             }
 
-            return new BdInfoUdfDirectoryInfo(_reader, _imagePath, Path.GetDirectoryName(_innerPath) ?? string.Empty);
+            return new BdInfoUdfDirectoryInfo(_reader, _imagePath, _innerPath[..^Name.Length]);
         }
     }
 
-    private static bool IsHidden(string path) => Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal);
+    private static bool IsHidden(string path) => BdInfoUdfFileInfo.GetName(path).StartsWith('.', StringComparison.Ordinal);
 
     /// <inheritdoc />
     public IDirectoryInfo[] GetDirectories()

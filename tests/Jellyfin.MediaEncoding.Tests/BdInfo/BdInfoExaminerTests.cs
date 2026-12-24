@@ -1,11 +1,16 @@
 using System;
 using System.Buffers.Binary;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using BDInfo;
 using BDInfo.IO;
 using MediaBrowser.MediaEncoding.BdInfo;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
+using MediaBrowser.Model.MediaInfo;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.MediaEncoding.Tests.BdInfo
@@ -44,6 +49,73 @@ namespace Jellyfin.MediaEncoding.Tests.BdInfo
             Assert.Equal(610, playlist.TotalLength);
             Assert.Equal(["00010.M2TS", "00020.M2TS"], playlist.StreamClips.Select(c => c.Name));
             Assert.Equal([0x1011, 0x1100, 0x1101], playlist.SortedStreams.Select(s => (int)s.PID).Order());
+        }
+
+        [Fact]
+        public void GetDiscInfo_Image_ReadsPlaylistAndFindsClip()
+        {
+            var clip = CreateClip(5);
+            var image = UdfImageBuilder.Build(
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist(("00010", 600))),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video), (0x1100, Audio))),
+                (@"BDMV\STREAM\00010.m2ts", clip));
+
+            var info = GetDiscInfo(image);
+
+            Assert.Equal("00001.MPLS", info.PlaylistName);
+            Assert.Equal(TimeSpan.FromMinutes(10).Ticks, info.RunTimeTicks);
+            Assert.Equal([MediaStreamType.Video, MediaStreamType.Audio], info.MediaStreams.Select(s => s.Type));
+            Assert.Equal("eng", info.MediaStreams[1].Language);
+            var (start, end) = Assert.Single(Assert.Single(info.ImageClips).Ranges);
+            Assert.Equal(clip, image[(int)start..(int)end]);
+        }
+
+        [Theory]
+        [InlineData("tr-TR")] // Has a capital i of its own
+        [InlineData("en-US")]
+        public void GetDiscInfo_AnyLanguage_ReadsPlaylist(string culture)
+        {
+            var image = UdfImageBuilder.Build(
+                (@"BDMV\PLAYLIST\00001.mpls", CreatePlaylist(("00010", 600))),
+                (@"BDMV\CLIPINF\00010.clpi", CreateClipInfo((0x1011, Video))),
+                (@"BDMV\STREAM\00010.m2ts", CreateClip(1)));
+            var before = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                Assert.Equal("00001.MPLS", GetDiscInfo(image).PlaylistName);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = before;
+            }
+        }
+
+        private static BlurayDiscInfo GetDiscInfo(byte[] image)
+        {
+            var path = Path.Join(Path.GetTempPath(), Path.GetRandomFileName());
+            File.WriteAllBytes(path, image);
+            try
+            {
+                return new BdInfoExaminer(Mock.Of<IFileSystem>()).GetDiscInfo(path);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        // Packets with nothing but the byte that each starts with, and a number.
+        private static byte[] CreateClip(int units)
+        {
+            var clip = new byte[units * 32 * 192];
+            for (var i = 0; i < clip.Length; i += 192)
+            {
+                clip[i + 4] = 0x47;
+                clip[i + 5] = (byte)(i / 192);
+            }
+
+            return clip;
         }
 
         private static byte[] CreatePlaylist(params (string Clip, int Seconds)[] items)
