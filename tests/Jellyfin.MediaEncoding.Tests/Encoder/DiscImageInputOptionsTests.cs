@@ -164,6 +164,38 @@ namespace Jellyfin.MediaEncoding.Tests.Encoder
         }
 
         [Fact]
+        public void GetDiscImageInputOptions_LinkedImageChanges_ScansDiscAgain()
+        {
+            var link = _imagePath + ".link";
+            try
+            {
+                File.CreateSymbolicLink(link, _imagePath);
+            }
+            catch (IOException)
+            {
+                Assert.Skip("Windows only lets some users create links.");
+            }
+
+            try
+            {
+                _examiner.SetupSequence(e => e.GetDiscInfo(link))
+                    .Returns(new BlurayDiscInfo { PlaylistName = "00001.MPLS" })
+                    .Returns(new BlurayDiscInfo { PlaylistName = "00002.MPLS" });
+                var source = BlurayImage();
+                source.Path = link;
+                Assert.Equal("-playlist 1", _encoder.GetDiscImageInputOptions(source));
+
+                File.WriteAllBytes(_imagePath, new byte[100]);
+
+                Assert.Equal("-playlist 2", _encoder.GetDiscImageInputOptions(source));
+            }
+            finally
+            {
+                File.Delete(link);
+            }
+        }
+
+        [Fact]
         public void NeedsSilence_OtherFile_ReturnsFalse()
             => Assert.False(_encoder.NeedsSilence(
                 new MediaSourceInfo { Path = _imagePath, Protocol = MediaProtocol.File, VideoType = VideoType.VideoFile },

@@ -1486,6 +1486,13 @@ namespace MediaBrowser.MediaEncoding.Encoder
             return (title, playlist, track);
         }
 
+        // A link has a size and a time of its own, which say nothing about the image.
+        private static FileInfo GetImageFile(string path)
+        {
+            var file = new FileInfo(path);
+            return file.LinkTarget is null ? file : file.ResolveLinkTarget(true) as FileInfo ?? file;
+        }
+
         private static FileStream OpenDiscImage(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024);
 
         /// <summary>
@@ -1505,7 +1512,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             }
 
             var path = mediaSource.Path;
-            var file = new FileInfo(path);
+            var file = GetImageFile(path);
             if (!file.Exists)
             {
                 return null;
@@ -1555,7 +1562,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             }
 
             var path = mediaSource.Path;
-            var file = new FileInfo(path);
+            var file = GetImageFile(path);
             if (!file.Exists)
             {
                 return null;
