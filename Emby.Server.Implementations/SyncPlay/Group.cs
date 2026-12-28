@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.SyncPlay;
@@ -14,6 +15,7 @@ using MediaBrowser.Controller.SyncPlay.GroupStates;
 using MediaBrowser.Controller.SyncPlay.PlaybackRequests;
 using MediaBrowser.Controller.SyncPlay.Queue;
 using MediaBrowser.Controller.SyncPlay.Requests;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.SyncPlay;
 using Microsoft.Extensions.Logging;
 
@@ -303,7 +305,7 @@ namespace Emby.Server.Implementations.SyncPlay
                 PlayQueue.SetPlaylist(playlist);
                 PlayQueue.SetPlayingItemById(session.FullNowPlayingItem.Id);
                 RunTimeTicks = session.FullNowPlayingItem.RunTimeTicks ?? 0;
-                PositionTicks = session.PlayState.PositionTicks ?? 0;
+                PositionTicks = IsPlayingOtherDiscTitle(session) ? 0 : session.PlayState.PositionTicks ?? 0;
 
                 // Maintain playstate.
                 var waitingState = new WaitingGroupState(_loggerFactory)
@@ -320,6 +322,18 @@ namespace Emby.Server.Implementations.SyncPlay
 
             _logger.LogInformation("Session {SessionId} created group {GroupId}.", session.Id, GroupId.ToString());
         }
+
+        /// <summary>
+        /// Checks whether a session plays another video of a disc than its main one.
+        /// </summary>
+        /// <param name="session">The session.</param>
+        /// <returns><c>true</c> if the session's position says nothing about the item, which is what the group will play.</returns>
+        private bool IsPlayingOtherDiscTitle(SessionInfo session)
+            => session.FullNowPlayingItem is Video { VideoType: VideoType.Iso } video
+                && Guid.TryParse(session.PlayState.MediaSourceId, out var mediaSourceId)
+                && !mediaSourceId.Equals(video.Id)
+                // Other versions of the item are in the library as well, unlike the videos that a disc's menu plays.
+                && _libraryManager.GetItemById(mediaSourceId) is null;
 
         /// <summary>
         /// Adds the session to the group.

@@ -3,6 +3,7 @@ using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
@@ -11,6 +12,7 @@ using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Subtitles;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
@@ -84,6 +86,16 @@ public class ProbeProviderTests
         };
 
         Assert.False(_probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
+    }
+
+    [Theory]
+    [InlineData("mpegts", true)]
+    [InlineData("iso", false)]
+    public void HasChanged_ProbedDiscImage_ReturnsWhetherByOlderVersion(string container, bool expected)
+    {
+        var item = new Movie { Path = "/media/movies/movie.iso", VideoType = VideoType.Iso, Container = container, RunTimeTicks = 12345 };
+
+        Assert.Equal(expected, _probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
     }
 
     [Fact]

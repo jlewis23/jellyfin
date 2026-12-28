@@ -586,7 +586,8 @@ namespace Emby.Server.Implementations.Library
 
             if (mediaType == MediaType.Video)
             {
-                var userData = item is null ? null : _userDataManager.GetUserData(user, item);
+                // The tracks that the user chose for a disc's movie have other numbers in its other titles.
+                var userData = item is null || source.IsOtherDiscTitle ? null : _userDataManager.GetUserData(user, item);
 
                 var allowRememberingSelection = item is null || item.EnableRememberingTrackSelections;
 

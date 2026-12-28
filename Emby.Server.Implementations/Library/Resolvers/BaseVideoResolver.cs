@@ -164,37 +164,41 @@ namespace Emby.Server.Implementations.Library.Resolvers
 
         protected void SetIsoType(Video video)
         {
-            if (video.VideoType == VideoType.Iso)
+            if (video.VideoType != VideoType.Iso)
             {
-                if (video.Path.Contains("dvd", StringComparison.OrdinalIgnoreCase))
+                return;
+            }
+
+            try
+            {
+                // use disc-utils, both DVDs and BDs use UDF filesystem
+                using var videoFileStream = File.Open(video.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using UdfReader udfReader = new UdfReader(videoFileStream);
+                if (udfReader.DirectoryExists("VIDEO_TS"))
                 {
                     video.IsoType = IsoType.Dvd;
+                    return;
                 }
-                else if (video.Path.Contains("bluray", StringComparison.OrdinalIgnoreCase))
+
+                if (udfReader.DirectoryExists("BDMV"))
                 {
                     video.IsoType = IsoType.BluRay;
+                    return;
                 }
-                else
-                {
-                    try
-                    {
-                        // use disc-utils, both DVDs and BDs use UDF filesystem
-                        using var videoFileStream = File.Open(video.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        using UdfReader udfReader = new UdfReader(videoFileStream);
-                        if (udfReader.DirectoryExists("VIDEO_TS"))
-                        {
-                            video.IsoType = IsoType.Dvd;
-                        }
-                        else if (udfReader.DirectoryExists("BDMV"))
-                        {
-                            video.IsoType = IsoType.BluRay;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error opening UDF/ISO image: {Value}", video.Path ?? video.Name);
-                    }
-                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error opening UDF/ISO image: {Value}", video.Path ?? video.Name);
+            }
+
+            // The path is only a guess, since it can be about a whole collection of both.
+            if (video.Path.Contains("dvd", StringComparison.OrdinalIgnoreCase))
+            {
+                video.IsoType = IsoType.Dvd;
+            }
+            else if (video.Path.Contains("bluray", StringComparison.OrdinalIgnoreCase))
+            {
+                video.IsoType = IsoType.BluRay;
             }
         }
 

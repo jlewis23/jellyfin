@@ -14,6 +14,7 @@
     <Project Path="src/Jellyfin.Drawing/Jellyfin.Drawing.csproj" />
     <Project Path="src/Jellyfin.Extensions/Jellyfin.Extensions.csproj" />
     <Project Path="src/Jellyfin.LiveTv/Jellyfin.LiveTv.csproj" />
+    <Project Path="src/Jellyfin.BlurayMenu/Jellyfin.BlurayMenu.csproj" />
     <Project Path="src/Jellyfin.MediaEncoding.Hls/Jellyfin.MediaEncoding.Hls.csproj" />
     <Project Path="src/Jellyfin.MediaEncoding.Keyframes/Jellyfin.MediaEncoding.Keyframes.csproj" />
     <Project Path="src/Jellyfin.Networking/Jellyfin.Networking.csproj" />

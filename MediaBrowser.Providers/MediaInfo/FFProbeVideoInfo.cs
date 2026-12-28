@@ -136,6 +136,13 @@ namespace MediaBrowser.Providers.MediaInfo
                         },
                         cancellationToken).ConfigureAwait(false);
                 }
+                else if (item.VideoType == VideoType.Iso && item.IsoType == IsoType.BluRay)
+                {
+                    // Read the disc's playlists straight from the image for chapters and track languages.
+                    // ffmpeg probes the image through libbluray, using the same playlist (see GetDiscImageInputOptions).
+                    blurayDiscInfo = GetBDInfo(item.Path);
+                    mediaInfoResult = await GetMediaInfo(item, cancellationToken).ConfigureAwait(false);
+                }
                 else
                 {
                     mediaInfoResult = await GetMediaInfo(item, cancellationToken).ConfigureAwait(false);
@@ -200,8 +207,11 @@ namespace MediaBrowser.Providers.MediaInfo
                 mediaAttachments = mediaInfo.MediaAttachments;
                 video.TotalBitrate = mediaInfo.Bitrate;
                 video.RunTimeTicks = mediaInfo.RunTimeTicks;
-                video.Container = mediaInfo.Container;
                 var videoType = video.VideoType;
+
+                // Keep "iso" as the container of disc images. ffprobe reports what it found inside
+                // (mpegts for Blu-ray), and apps would then try to play the raw image file directly.
+                video.Container = videoType == VideoType.Iso ? "iso" : mediaInfo.Container;
                 if (videoType == VideoType.BluRay || videoType == VideoType.Dvd)
                 {
                     video.Size = mediaInfo.Size;
@@ -210,7 +220,14 @@ namespace MediaBrowser.Providers.MediaInfo
                 chapters = mediaInfo.Chapters ?? [];
                 if (blurayInfo is not null)
                 {
-                    FetchBdInfo(video, ref chapters, mediaStreams, blurayInfo);
+                    if (videoType == VideoType.Iso)
+                    {
+                        FetchBdImageInfo(video, ref chapters, mediaStreams, blurayInfo);
+                    }
+                    else
+                    {
+                        FetchBdInfo(video, ref chapters, mediaStreams, blurayInfo);
+                    }
                 }
             }
             else
@@ -360,6 +377,48 @@ namespace MediaBrowser.Providers.MediaInfo
                 blurayVideoStream.ColorPrimaries = ffmpegVideoStream.ColorPrimaries;
                 blurayVideoStream.BitDepth = ffmpegVideoStream.BitDepth;
                 blurayVideoStream.PixelFormat = ffmpegVideoStream.PixelFormat;
+            }
+        }
+
+        /// <summary>
+        /// Adds BDInfo's results for a Blu-ray image to what ffprobe found.
+        /// </summary>
+        /// <remarks>
+        /// Unlike Blu-ray folders, the ffprobe streams are kept: they come from the same libbluray input
+        /// that playback uses, so their indexes match what ffmpeg maps. That includes the extra AC-3 core
+        /// ffmpeg exposes for each TrueHD track. BDInfo adds the run time, the chapters, and the track
+        /// languages, which libbluray doesn't pass to ffmpeg. Languages are copied by position only when
+        /// both sides list the same number of tracks of that type; both list them in PID order.
+        /// </remarks>
+        /// <param name="video">The video being refreshed.</param>
+        /// <param name="chapters">The chapters, replaced by the disc's chapters when it has any.</param>
+        /// <param name="mediaStreams">The streams ffprobe found, updated in place.</param>
+        /// <param name="blurayInfo">The BDInfo results for the image.</param>
+        internal void FetchBdImageInfo(Video video, ref ChapterInfo[] chapters, List<MediaStream> mediaStreams, BlurayDiscInfo blurayInfo)
+        {
+            if (blurayInfo.RunTimeTicks.HasValue && blurayInfo.RunTimeTicks.Value > 0)
+            {
+                video.RunTimeTicks = blurayInfo.RunTimeTicks;
+            }
+
+            if (blurayInfo.Chapters is { Length: > 0 } brChapters)
+            {
+                chapters = new ChapterInfo[brChapters.Length];
+                for (int i = 0; i < brChapters.Length; i++)
+                {
+                    chapters[i] = new ChapterInfo
+                    {
+                        StartPositionTicks = TimeSpan.FromSeconds(brChapters[i]).Ticks
+                    };
+                }
+            }
+
+            foreach (var type in new[] { MediaStreamType.Audio, MediaStreamType.Subtitle })
+            {
+                if (!BlurayStreamLanguages.Copy(mediaStreams, blurayInfo.MediaStreams, type))
+                {
+                    _logger.LogDebug("Not copying {Type} languages for {Path}: ffprobe and the disc list different tracks", type, video.Path);
+                }
             }
         }
 

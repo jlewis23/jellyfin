@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.IO;
 using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Emby.Server.Implementations.Library.Resolvers.Movies;
 using Jellyfin.Data.Enums;
+using Jellyfin.MediaEncoding.Tests.BdInfo;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
@@ -11,6 +13,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -39,6 +42,43 @@ public class MovieResolverTests
         };
 
         Assert.NotNull(movieResolver.Resolve(itemResolveArgs));
+    }
+
+    [Theory]
+    [InlineData("VIDEO_TS", "bluray", IsoType.Dvd)]
+    [InlineData("BDMV", "dvd", IsoType.BluRay)]
+    [InlineData("DATA", "dvd", IsoType.Dvd)]
+    public void Resolve_DiscImage_GoesByContentsBeforeName(string folder, string name, IsoType expected)
+    {
+        var path = Path.Join(Path.GetTempPath(), Path.GetRandomFileName() + name + ".iso");
+        File.WriteAllBytes(path, UdfImageBuilder.Build((folder + @"\file", [])));
+        try
+        {
+            var movieResolver = new MovieResolver(Mock.Of<IImageProcessor>(), Mock.Of<ILogger<MovieResolver>>(), _namingOptions, Mock.Of<IDirectoryService>(), _videoListResolver);
+            var itemResolveArgs = new ItemResolveArgs(Mock.Of<IServerApplicationPaths>(), null)
+            {
+                Parent = null,
+                FileInfo = new FileSystemMetadata { FullName = path }
+            };
+
+            Assert.Equal(expected, Assert.IsAssignableFrom<Video>(movieResolver.Resolve(itemResolveArgs)).IsoType);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void UpdateFromResolvedItem_OtherKindOfDiscImage_IsTakenOver()
+    {
+        var movie = new Movie { VideoType = VideoType.Iso, IsoType = IsoType.Dvd };
+
+        Assert.Equal(ItemUpdateType.None, movie.UpdateFromResolvedItem(new Movie { VideoType = VideoType.Iso }));
+        Assert.Equal(IsoType.Dvd, movie.IsoType);
+
+        Assert.Equal(ItemUpdateType.None | ItemUpdateType.MetadataImport, movie.UpdateFromResolvedItem(new Movie { VideoType = VideoType.Iso, IsoType = IsoType.BluRay }));
+        Assert.Equal(IsoType.BluRay, movie.IsoType);
     }
 
     [Fact]

@@ -750,6 +750,24 @@ namespace Jellyfin.Model.Tests
         }
 
         [Theory]
+        [InlineData(null, null, SubtitleDeliveryMethod.External)]
+        [InlineData(2, null, SubtitleDeliveryMethod.Encode)]
+        [InlineData(null, 800, SubtitleDeliveryMethod.Encode)]
+        public void GetSubtitleProfile_OtherTitleOfDisc_IsNotDeliveredAsFile(int? dvdTitle, int? blurayPlaylist, SubtitleDeliveryMethod expectedMethod)
+        {
+            var result = StreamBuilder.GetSubtitleProfile(
+                new MediaSourceInfo { DvdTitleNumber = dvdTitle, BlurayPlaylistNumber = blurayPlaylist },
+                new MediaStream { Type = MediaStreamType.Subtitle, Codec = "pgssub" },
+                [new SubtitleProfile { Format = "pgssub", Method = SubtitleDeliveryMethod.External }],
+                PlayMethod.Transcode,
+                Mock.Of<ITranscoderSupport>(),
+                "mp4",
+                MediaStreamProtocol.hls);
+
+            Assert.Equal(expectedMethod, result.Method);
+        }
+
+        [Theory]
         [InlineData(false, null, true, SubtitleDeliveryMethod.External)]
         [InlineData(false, null, false, SubtitleDeliveryMethod.External)]
         [InlineData(true, "/media/sub.mks", true, SubtitleDeliveryMethod.External)]
